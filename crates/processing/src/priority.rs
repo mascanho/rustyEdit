@@ -141,7 +141,21 @@ fn lower_os_priority() {
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn lower_os_priority() {
+    // kernel32 is always linked; declared here to avoid a dependency.
+    const THREAD_PRIORITY_BELOW_NORMAL: i32 = -1;
+    extern "system" {
+        fn GetCurrentThread() -> *mut core::ffi::c_void;
+        fn SetThreadPriority(thread: *mut core::ffi::c_void, priority: i32) -> i32;
+    }
+    // SAFETY: plain Win32 calls on the current thread's pseudo-handle.
+    unsafe {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
 fn lower_os_priority() {}
 
 #[cfg(test)]

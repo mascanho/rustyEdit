@@ -386,7 +386,15 @@ pub struct LibrarySettings {
     pub sort: crate::catalog::SortOrder,
     /// Which half of a RAW + JPEG pair the library shows.
     pub pair_view: crate::catalog::PairView,
+    /// How much disk the thumbnail and preview cache may use, in GB; past
+    /// that the least recently used previews are deleted.
+    pub cache_limit_gb: u32,
 }
+
+/// Range and default of [`LibrarySettings::cache_limit_gb`].
+pub const CACHE_LIMIT_GB_MIN: u32 = 1;
+pub const CACHE_LIMIT_GB_MAX: u32 = 200;
+pub const CACHE_LIMIT_GB_DEFAULT: u32 = 3;
 
 impl Default for LibrarySettings {
     fn default() -> Self {
@@ -399,6 +407,7 @@ impl Default for LibrarySettings {
             loupe_background: LoupeBackground::Theme,
             sort: crate::catalog::SortOrder::default(),
             pair_view: crate::catalog::PairView::default(),
+            cache_limit_gb: CACHE_LIMIT_GB_DEFAULT,
         }
     }
 }
@@ -1147,6 +1156,23 @@ pub static SETTINGS_PAGES: &[SettingsPage] = &[
                     },
                 },
             ],
+        },
+        SettingsSection {
+            title: "Storage",
+            items: &[SettingItem {
+                label: "Preview cache size",
+                description: "Disk space for thumbnails and previews. Past this, the ones \
+                              used least recently are deleted (full-size previews first); \
+                              they are made again when needed.",
+                control: SettingControl::Stepper {
+                    min: CACHE_LIMIT_GB_MIN as i64,
+                    max: CACHE_LIMIT_GB_MAX as i64,
+                    step: 1,
+                    unit: " GB",
+                    get: |s| s.library.cache_limit_gb as i64,
+                    set: |s, v| s.library.cache_limit_gb = v as u32,
+                },
+            }],
         }],
     },
     SettingsPage {

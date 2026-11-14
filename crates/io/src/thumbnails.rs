@@ -489,10 +489,6 @@ fn touch(path: &Path) {
     }
 }
 
-/// How much disk the thumbnail and preview cache may use before the least
-/// recently used previews are deleted.
-pub const CACHE_LIMIT_BYTES: u64 = 3 * 1024 * 1024 * 1024;
-
 /// Which kind of cached file this is, in the order they are given up:
 /// full-size previews (big, and made again when zooming), then loupe
 /// previews, then thumbnails (small, and what makes a folder open at once).

@@ -892,6 +892,42 @@ mod tests {
         a
     }
 
+    /// A background render hands the GPU over in slices; the picture is
+    /// the same as one submitted in a single go.
+    #[test]
+    fn gpu_render_in_background_slices_matches_the_plain_render() {
+        if !gpu_available() {
+            return;
+        }
+        let img = RgbImage::from_fn(300, 200, |x, y| {
+            image::Rgb([(x * 255 / 300) as u8, (y * 255 / 200) as u8, ((x + y) % 256) as u8])
+        });
+        let source = DevelopSource::from_working(DynamicImage::ImageRgb8(img));
+        // Enough different passes to need several slices.
+        let settings = with(|s| {
+            s.exposure = 0.4;
+            s.contrast = 20.0;
+            s.clarity = 30.0;
+            s.vibrance = 25.0;
+            s.lens_vignetting = 30.0;
+            s.glow = 30.0;
+        });
+        let space = OutputSpace::Srgb;
+        let plain = render_export(&source, &settings, Some(200), None, &space);
+        let (src, set) = (&source, &settings);
+        let sliced = std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    enter_background();
+                    render_export(src, set, Some(200), None, &OutputSpace::Srgb)
+                })
+                .join()
+                .unwrap()
+        });
+        assert_eq!(plain.dimensions(), sliced.dimensions());
+        assert_eq!(plain.as_raw(), sliced.as_raw());
+    }
+
     #[test]
     fn gpu_blemish_removal_matches_cpu_on_skin() {
         if !gpu_available() {

@@ -435,6 +435,9 @@ struct Gpu {
     exclusive: Mutex<()>,
 }
 
+/// Passes a background render submits at a time (see `Gpu::render`).
+const BACKGROUND_SLICE: usize = 4;
+
 static GPU: OnceLock<Option<Gpu>> = OnceLock::new();
 
 fn gpu() -> Option<&'static Gpu> {
@@ -1061,7 +1064,32 @@ impl Gpu {
         if plan.passes.iter().any(|p| p.kernel == Kernel::Histogram) {
             encoder.clear_buffer(scratch.hist, 0, None);
         }
-        self.encode(&mut encoder, plan, &lookup, &scratch);
+        let aux = self.aux_buffer(plan);
+        // A background job (an export) hands the GPU over in slices: a few
+        // passes at a time, each finished before the next goes in, with a
+        // look at whether the editor wants a turn in between. An editor's
+        // render then waits for one slice at most, not a whole export.
+        let total = plan.passes.len();
+        let slice = if crate::priority::is_background() {
+            BACKGROUND_SLICE
+        } else {
+            total.max(1)
+        };
+        let mut start = 0;
+        loop {
+            let end = (start + slice).min(total);
+            self.encode(&mut encoder, plan, start..end, &aux, &lookup, &scratch);
+            if end >= total {
+                break;
+            }
+            self.queue.submit([encoder.finish()]);
+            self.device.poll(wgpu::PollType::wait_indefinitely()).ok()?;
+            crate::priority::yield_to_interactive();
+            encoder = self
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            start = end;
+        }
         for copy in copies {
             encoder.copy_buffer_to_buffer(res.get(copy.from)?, 0, readback, copy.to, copy.bytes);
         }
@@ -1069,27 +1097,32 @@ impl Gpu {
         self.read(readback, read)
     }
 
-    /// Records every planned pass into `encoder`.
-    fn encode<'a>(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        plan: &Planner,
-        lookup: &dyn Fn(Buf) -> &'a wgpu::Buffer,
-        scratch: &Scratch<'a>,
-    ) {
+    /// The plan's constants as a buffer the passes read.
+    fn aux_buffer(&self, plan: &Planner) -> wgpu::Buffer {
         let aux = if plan.aux.is_empty() {
             vec![0.0f32; 4]
         } else {
             plan.aux.clone()
         };
-        let aux = self
-            .device
+        self.device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("aux"),
                 contents: bytemuck::cast_slice(&aux),
                 usage: wgpu::BufferUsages::STORAGE,
-            });
-        for pass in &plan.passes {
+            })
+    }
+
+    /// Records the planned passes in `range` into `encoder`.
+    fn encode<'a>(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        plan: &Planner,
+        range: std::ops::Range<usize>,
+        aux: &wgpu::Buffer,
+        lookup: &dyn Fn(Buf) -> &'a wgpu::Buffer,
+        scratch: &Scratch<'a>,
+    ) {
+        for pass in &plan.passes[range] {
             if pass.kernel == Kernel::Copy {
                 encoder.copy_buffer_to_buffer(
                     lookup(pass.src),
@@ -1119,7 +1152,7 @@ impl Gpu {
                 lookup(pass.dst),
                 scratch.tmp,
                 scratch.tmp2,
-                &aux,
+                aux,
                 lookup(pass.img_a),
                 lookup(pass.img_b),
                 scratch.hist,

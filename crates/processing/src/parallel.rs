@@ -17,9 +17,16 @@ pub(crate) fn for_row_bands<T: Send>(
         .min(rows.max(1));
     let rows_per_band = rows.div_ceil(threads).max(1);
     let job = &job;
+    // Bands of a background job (an export) work at its low priority too.
+    let background = crate::priority::is_background();
     std::thread::scope(|scope| {
         for (band, chunk) in data.chunks_mut(rows_per_band * row_len).enumerate() {
-            scope.spawn(move || job(band * rows_per_band, chunk));
+            scope.spawn(move || {
+                if background {
+                    crate::priority::enter_background();
+                }
+                job(band * rows_per_band, chunk)
+            });
         }
     });
 }

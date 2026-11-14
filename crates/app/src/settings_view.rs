@@ -52,6 +52,9 @@ impl Workspace {
         if let Err(err) = rustyedit_io::save_settings(&self.settings) {
             self.status_message = Some(format!("Couldn't save settings: {err}").into());
         }
+        if self.settings.library.cache_limit_gb < previous.library.cache_limit_gb {
+            prune_cache_in_background(self.settings.library.cache_limit_gb);
+        }
         if self.settings.appearance != previous.appearance {
             self.theme = rustyedit_ui::Theme::from_appearance(&self.settings.appearance);
         }
@@ -1073,4 +1076,15 @@ fn grid_preview(style: GridStyle, theme: &Theme) -> impl IntoElement {
         .border_color(theme.border)
         .child(row(0))
         .child(row(3))
+}
+
+/// Trims the thumbnail and preview cache to `limit_gb`, least recently used
+/// first. Off the UI thread and at low priority: it walks every cached file.
+pub(crate) fn prune_cache_in_background(limit_gb: u32) {
+    let _ = std::thread::Builder::new()
+        .name("cache-prune".into())
+        .spawn(move || {
+            rustyedit_processing::enter_background();
+            rustyedit_io::prune_cache(u64::from(limit_gb) * 1024 * 1024 * 1024);
+        });
 }
