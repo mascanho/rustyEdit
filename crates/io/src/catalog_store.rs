@@ -105,6 +105,37 @@ fn save_folder(folder: &Path, assets: &[&Asset]) -> anyhow::Result<()> {
 /// Saved photos whose originals are no longer on disk. Returned as assets
 /// (marked `missing`) so they can stay listed in the catalog for relocation
 /// or explicit removal instead of silently disappearing.
+/// How many photos `def` holds, counted the way opening it would list them
+/// (files found, virtual copies of them, and ones gone missing) but without
+/// reading or thumbnailing anything: just a walk of its folders and their
+/// saved state. Does file-system work; run off the UI thread.
+pub fn count_catalog_photos(def: &rustyedit_core::CatalogDef) -> usize {
+    let mut seen: std::collections::HashSet<(PathBuf, Option<String>)> = Default::default();
+    for folder in &def.folders {
+        let paths: Vec<PathBuf> = crate::scan::scan_paths(folder)
+            .into_iter()
+            .filter(|path| !def.is_excluded(path))
+            .collect();
+        let on_disk: std::collections::HashSet<&Path> = paths.iter().map(PathBuf::as_path).collect();
+        if let Some(saved) = load(folder) {
+            for asset in &saved.assets {
+                let listed = if asset.is_virtual_copy() {
+                    on_disk.contains(asset.path.as_path())
+                } else {
+                    !asset.path.exists()
+                        && !crate::scan::is_hidden(&asset.path)
+                        && !def.is_excluded(&asset.path)
+                };
+                if listed {
+                    seen.insert((asset.path.clone(), asset.copy_name.clone()));
+                }
+            }
+        }
+        seen.extend(paths.into_iter().map(|path| (path, None)));
+    }
+    seen.len()
+}
+
 pub fn missing_assets(saved: &Catalog) -> Vec<Asset> {
     saved
         .assets
@@ -183,6 +214,26 @@ pub fn merge_saved_state(fresh: &mut Vec<Asset>, saved: &Catalog) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_catalog_is_counted_without_opening_it() {
+        let dir = std::env::temp_dir().join(format!("rustyedit-count-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["a.jpg", "b.jpg", "c.jpg"] {
+            image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
+        }
+        std::fs::write(dir.join("notes.txt"), "not a photo").unwrap();
+        let mut def = rustyedit_core::CatalogDef::new("t", "T");
+        def.folders.push(dir.clone());
+        assert_eq!(count_catalog_photos(&def), 3);
+        // Photos taken out of the catalog aren't counted; none are listed twice.
+        def.exclude(&dir.join("b.jpg"));
+        def.folders.push(dir.clone());
+        assert_eq!(count_catalog_photos(&def), 2);
+        assert_eq!(count_catalog_photos(&rustyedit_core::CatalogDef::new("e", "E")), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn merging_restores_virtual_copies_after_their_original() {

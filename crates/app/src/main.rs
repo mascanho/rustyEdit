@@ -342,6 +342,7 @@ fn main() {
                 window.on_window_should_close(cx, quit_prompt::should_close);
                 let workspace = cx.new(Workspace::new);
                 window.focus(&workspace.read(cx).focus_handle.clone());
+                workspace.update(cx, |this, cx| this.refresh_catalog_counts(cx));
                 workspace
             },
         )

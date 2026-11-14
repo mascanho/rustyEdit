@@ -66,10 +66,49 @@ impl Workspace {
         };
         self.save_outgoing_catalog();
         self.save_catalog_def();
+        // The one being left keeps the count it had.
+        self.catalog_counts
+            .insert(self.catalog_def.id.clone(), self.catalog.assets.len());
         registry::set_active(&next.id);
         self.catalog_def = next;
         self.catalog_menu_open = false;
         self.open_catalog(None, cx);
+        self.refresh_catalog_counts(cx);
+    }
+
+    /// Counts the photos of every catalog that isn't open, in the
+    /// background, so the switcher shows all the totals rather than only
+    /// the open one's.
+    pub(crate) fn refresh_catalog_counts(&mut self, cx: &mut Context<Self>) {
+        let others: Vec<rustyedit_core::CatalogDef> = self
+            .catalog_list
+            .iter()
+            .filter(|d| d.id != self.catalog_def.id)
+            .cloned()
+            .collect();
+        if others.is_empty() {
+            return;
+        }
+        let job = cx.background_executor().spawn(async move {
+            others
+                .iter()
+                .map(|def| (def.id.clone(), rustyedit_io::count_catalog_photos(def)))
+                .collect::<Vec<_>>()
+        });
+        cx.spawn(async move |this, cx| {
+            let counts = job.await;
+            this.update(cx, |this, cx| {
+                for (id, count) in counts {
+                    // The open one is counted live.
+                    if id != this.catalog_def.id {
+                        this.catalog_counts.insert(id, count);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub(crate) fn create_catalog(&mut self, name: &str, cx: &mut Context<Self>) {
@@ -94,6 +133,7 @@ impl Workspace {
         }
         registry::delete(id);
         self.catalog_list.retain(|d| d.id != id);
+        self.catalog_counts.remove(id);
         cx.notify();
     }
 
@@ -200,7 +240,10 @@ impl Workspace {
             let count = if active {
                 self.catalog.assets.len().to_string()
             } else {
-                String::new()
+                self.catalog_counts
+                    .get(&def.id)
+                    .map(usize::to_string)
+                    .unwrap_or_default()
             };
             rows.push(
                 div()

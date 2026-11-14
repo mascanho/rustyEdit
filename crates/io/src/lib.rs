@@ -33,7 +33,7 @@ pub mod registry {
     pub use crate::catalog_registry::*;
 }
 pub use catalog_store::{
-    load as load_catalog, merge_saved_state, missing_assets, save as save_catalog,
+    count_catalog_photos, load as load_catalog, merge_saved_state, missing_assets, save as save_catalog,
 };
 pub use fuji::read_fuji_recipe;
 pub use decode::{

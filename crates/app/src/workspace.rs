@@ -215,6 +215,9 @@ pub struct Workspace {
     // The active catalog and the others available (see `catalogs.rs`).
     pub(crate) catalog_def: rustyedit_core::CatalogDef,
     pub(crate) catalog_list: Vec<rustyedit_core::CatalogDef>,
+    /// Photo counts of the catalogs that aren't open, by catalog id, shown
+    /// in the switcher (the open one is counted live).
+    pub(crate) catalog_counts: HashMap<String, usize>,
     pub(crate) catalog_menu_open: bool,
     /// The catalog (by id) being renamed in the switcher menu.
     pub(crate) catalog_renaming: Option<String>,
@@ -538,6 +541,7 @@ impl Workspace {
             duplicates_loading: false,
             catalog_def,
             catalog_list,
+            catalog_counts: HashMap::new(),
             catalog_menu_open: false,
             catalog_renaming: None,
             catalog_tree_toggled: Default::default(),

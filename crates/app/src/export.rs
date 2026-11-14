@@ -101,11 +101,15 @@ impl ExportRun {
 
 /// An export waiting for the one in progress to finish.
 pub(crate) struct QueuedExport {
+    selection: Vec<u64>,
     jobs: Vec<(usize, Asset)>,
     destination: PathBuf,
 }
 
 pub(crate) struct ExportRun {
+    /// The photos (ids) the export was started for. While the finished run
+    /// is on show it stays only as long as this is still what's selected.
+    selection: Vec<u64>,
     /// Position in the export (drives sequence naming) and the photo.
     jobs: Vec<(usize, Asset)>,
     tiles: Vec<Tile>,
@@ -192,6 +196,8 @@ impl Workspace {
     fn update_export(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut ExportOptions)) {
         change(&mut self.export_options);
         self.export_message = None;
+        // The result of the last export gives way to the preview of this one.
+        self.dismiss_finished_export();
         cx.notify();
     }
 
@@ -216,6 +222,13 @@ impl Workspace {
             }
         })
         .detach();
+    }
+
+    /// Takes a finished run off the screen (a running one stays).
+    fn dismiss_finished_export(&mut self) {
+        if self.export_run.as_ref().is_some_and(|r| r.finished.is_some()) {
+            self.export_run = None;
+        }
     }
 
     fn export_running(&self) -> bool {
@@ -243,18 +256,20 @@ impl Workspace {
             cx.notify();
             return;
         }
-        self.run_or_queue_export(jobs, destination, cx);
+        let selection = jobs.iter().map(|(_, a)| a.id).collect();
+        self.run_or_queue_export(jobs, destination, selection, cx);
     }
 
     fn run_or_queue_export(
         &mut self,
         jobs: Vec<(usize, Asset)>,
         destination: PathBuf,
+        selection: Vec<u64>,
         cx: &mut Context<Self>,
     ) {
         if self.export_running() {
             let count = jobs.len();
-            self.export_queue.push_back(QueuedExport { jobs, destination });
+            self.export_queue.push_back(QueuedExport { selection, jobs, destination });
             self.export_message = Some(
                 format!(
                     "{count} photo{} queued behind the running export ({} export{} waiting).",
@@ -266,7 +281,7 @@ impl Workspace {
             );
             cx.notify();
         } else {
-            self.run_export(jobs, destination, cx);
+            self.run_export(jobs, destination, selection, cx);
         }
     }
 
@@ -290,8 +305,9 @@ impl Workspace {
             .map(|(job, _)| job.clone())
             .collect();
         let destination = run.destination.clone();
+        let selection = run.selection.clone();
         if !jobs.is_empty() {
-            self.run_or_queue_export(jobs, destination, cx);
+            self.run_or_queue_export(jobs, destination, selection, cx);
         }
     }
 
@@ -299,6 +315,7 @@ impl Workspace {
         &mut self,
         jobs: Vec<(usize, Asset)>,
         destination: PathBuf,
+        selection: Vec<u64>,
         cx: &mut Context<Self>,
     ) {
         let options = self.export_options.clone();
@@ -313,6 +330,7 @@ impl Workspace {
         let cancel = Arc::new(AtomicBool::new(false));
         self.export_message = None;
         self.export_run = Some(ExportRun {
+            selection,
             jobs: jobs.clone(),
             tiles,
             status: status.clone(),
@@ -393,7 +411,7 @@ impl Workspace {
                 // The next queued export, unless this one was cancelled
                 // (which also emptied the queue).
                 if let Some(next) = this.export_queue.pop_front() {
-                    this.run_export(next.jobs, next.destination, cx);
+                    this.run_export(next.jobs, next.destination, next.selection, cx);
                 }
                 cx.notify();
             })
@@ -418,6 +436,19 @@ impl Workspace {
             .is_some_and(|r| r.finished.is_none());
         let selected_indices = self.scope_indices(options.scope);
         let count = selected_indices.len();
+        // A finished export stays on show while it's still what's selected;
+        // choose other photos and the view goes back to previewing those.
+        let current: Vec<u64> = selected_indices
+            .iter()
+            .filter_map(|&ix| self.catalog.assets.get(ix).map(|a| a.id))
+            .collect();
+        if self
+            .export_run
+            .as_ref()
+            .is_some_and(|r| r.finished.is_some() && r.selection != current)
+        {
+            self.export_run = None;
+        }
         let ready = count > 0 && options.destination.is_some();
 
         let scope_counts: Vec<(ExportScope, usize)> = ExportScope::ALL
