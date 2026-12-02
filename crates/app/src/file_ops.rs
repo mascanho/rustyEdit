@@ -897,6 +897,8 @@ impl Workspace {
                         this.request_histogram(cx);
                     }
                 }
+                // A rotated photo may no longer belong in the filtered view.
+                this.refresh_filtered_view(cx);
                 cx.notify();
             })
             .ok();

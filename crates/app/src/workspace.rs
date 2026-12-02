@@ -930,6 +930,7 @@ impl Workspace {
             return;
         }
         self.mode = Mode::Library;
+        self.refresh_filtered_view(cx);
         cx.notify();
     }
 
@@ -1210,7 +1211,24 @@ impl Workspace {
 
     pub(crate) fn render_status_bar(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let theme = self.theme;
-        let counts = self.catalog.counts();
+        // All about the photos on show, like the grid and the filters.
+        let visible = self.catalog.visible_indices();
+        let flagged = |flag| {
+            visible
+                .iter()
+                .filter(|&&ix| self.catalog.assets.get(ix).is_some_and(|a| a.flag == flag))
+                .count()
+        };
+        let (picked, rejected) = (
+            flagged(rustyedit_core::Flag::Picked),
+            flagged(rustyedit_core::Flag::Rejected),
+        );
+        let total = self.catalog.unfiltered_count();
+        let photos = if visible.len() == total {
+            format!("{total} photos")
+        } else {
+            format!("{} of {total} photos", visible.len())
+        };
 
         let mut left: Vec<gpui::AnyElement> = Vec::new();
         if let Some(message) = &self.status_message {
@@ -1235,8 +1253,7 @@ impl Workspace {
         left.push(
             div()
                 .child(format!(
-                    "{} photos · {} picked · {} rejected",
-                    counts.total, counts.picked, counts.rejected
+                    "{photos} · {picked} picked · {rejected} rejected"
                 ))
                 .into_any_element(),
         );

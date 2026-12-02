@@ -18,6 +18,9 @@ use crate::Asset;
 /// warning is worse than a missed one. Within a burst the comparison is
 /// fairer, so `SOFT_IN_BURST` is more sensitive.
 pub const SOFT_THRESHOLD: f32 = 8.0;
+/// From this score up the Sharpness filter calls a photo sharp. In real
+/// libraries about three quarters of the photos reach it.
+pub const SHARP_THRESHOLD: f32 = 40.0;
 /// In a burst, a frame this much less sharp than the best one is flagged
 /// as soft too (the scene is the same, so the comparison is fair).
 const SOFT_IN_BURST: f32 = 0.55;

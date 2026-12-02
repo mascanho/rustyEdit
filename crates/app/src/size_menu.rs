@@ -161,13 +161,13 @@ impl Workspace {
 
     fn filter_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let theme = self.theme;
-        let counts = self.catalog.counts();
+        let counts = rustyedit_core::FilterCounts::new(&self.catalog);
         let current = self.catalog.filter();
         let mut rows: Vec<AnyElement> = [
-            (FilterMode::All, counts.total),
-            (FilterMode::Picked, counts.picked),
-            (FilterMode::Rejected, counts.rejected),
-            (FilterMode::Unflagged, counts.unflagged),
+            (FilterMode::All, counts.flag(FilterMode::All)),
+            (FilterMode::Picked, counts.flag(FilterMode::Picked)),
+            (FilterMode::Rejected, counts.flag(FilterMode::Rejected)),
+            (FilterMode::Unflagged, counts.flag(FilterMode::Unflagged)),
         ]
         .into_iter()
         .map(|(mode, count)| {
@@ -226,10 +226,6 @@ impl Workspace {
         .collect();
 
         // --- by star rating -----------------------------------------------
-        let mut by_stars = [0usize; 6];
-        for asset in &self.catalog.assets {
-            by_stars[asset.rating.value() as usize] += 1;
-        }
         let current_rating = self.catalog.rating_filter();
         rows.push(
             div()
@@ -243,13 +239,13 @@ impl Workspace {
                 .into_any_element(),
         );
         let mut options = vec![
-            (RatingFilter::Any, counts.total),
-            (RatingFilter::Unrated, by_stars[0]),
+            (RatingFilter::Any, counts.rating(RatingFilter::Any)),
+            (RatingFilter::Unrated, counts.rating(RatingFilter::Unrated)),
         ];
         for n in 1..=5u8 {
             options.push((
                 RatingFilter::AtLeast(n),
-                by_stars[n as usize..].iter().sum(),
+                counts.rating(RatingFilter::AtLeast(n)),
             ));
         }
         for (option, count) in options {

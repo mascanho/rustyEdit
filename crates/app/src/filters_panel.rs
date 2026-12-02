@@ -1,5 +1,6 @@
 //! Text search and the facet filters (colour label, camera, lens, file type,
-//! year, ISO, focal length, edited state). Both live in the left dock, as
+//! year, date, ISO, focal length, orientation, sharpness, missing metadata,
+//! edited state). Both live in the left dock, as
 //! the Search and Filters rail tools. The matching itself is
 //! `rustyedit_core::FilterSet`; this is the UI and the plumbing to apply it.
 
@@ -8,7 +9,8 @@ use std::collections::HashMap;
 
 use gpui::{div, prelude::*, AnyElement, ClickEvent, Context, SharedString, Window};
 use rustyedit_core::{
-    Catalog, ColorLabel, FilterMode, FilterSet, FocalBand, IsoBand, RatingFilter,
+    Catalog, ColorLabel, DateRange, Facet, FilterCounts, FilterMode, FilterSet, FocalBand, IsoBand, MissingField,
+    PhotoOrientation, RatingFilter, SharpnessBand,
 };
 
 use crate::workspace::{TextTarget, Workspace};
@@ -86,10 +88,26 @@ impl Workspace {
         change: impl FnOnce(&mut FilterSet),
         cx: &mut Context<Self>,
     ) {
+        // The clock may have changed since (travel, daylight saving).
+        rustyedit_core::set_utc_offset(rustyedit_io::local_utc_offset());
         let mut filters = self.catalog.filters().clone();
         change(&mut filters);
         self.catalog.set_filters(filters);
         self.on_selection_changed(cx);
+    }
+
+    /// Re-applies the filters after photos changed in ways they depend on.
+    /// Only in the Library: in Develop the photo being worked on would be
+    /// swapped out mid-edit (going back to the Library catches up).
+    pub(crate) fn refresh_filtered_view(&mut self, cx: &mut Context<Self>) {
+        if self.mode != crate::workspace::Mode::Library || !self.catalog.filters().is_active() {
+            return;
+        }
+        let selected = self.catalog.selected;
+        self.catalog.refresh();
+        if self.catalog.selected != selected {
+            self.on_selection_changed(cx);
+        }
     }
 
     pub(crate) fn set_search_query(&mut self, query: String, cx: &mut Context<Self>) {
@@ -202,7 +220,7 @@ impl Workspace {
             .unwrap_or(&self.catalog.filters().search)
             .to_string();
         let matched = self.catalog.visible_indices().len();
-        let total = self.catalog.assets.len();
+        let total = self.catalog.unfiltered_count();
 
         let field = div()
             .id("search-field")
@@ -306,33 +324,58 @@ impl Workspace {
         let filters = self.catalog.filters().clone();
         let facets = &self.facets;
 
-        // Colour labels and edited state can change while culling, so they're
-        // counted fresh; the loop is integer-only and cheap.
-        let mut by_label = [0usize; 6];
-        let mut by_stars = [0usize; 6];
-        let counts = self.catalog.counts();
+        // Each count is what the grid would show with that row chosen, so
+        // they follow the other filters, albums, stacks and RAW + JPEG pairs.
+        let counts = FilterCounts::new(&self.catalog);
         let current_rating = self.catalog.rating_filter();
         let current_flag = self.catalog.filter();
-        let (mut edited, mut untouched) = (0usize, 0usize);
-        let mut keywords: HashMap<String, (String, usize)> = HashMap::new();
+        let by_label = counts.by_key(Facet::Label, |a| {
+            vec![ColorLabel::ALL.iter().position(|l| *l == a.color_label)]
+        });
+        let label_count = |key| by_label.get(&key).copied().unwrap_or(0);
+        let edited = counts.facet(Facet::Edited, |a| a.develop.is_edited());
+        let untouched = counts.facet(Facet::Edited, |a| !a.develop.is_edited());
+        let by_camera = counts.by_key(Facet::Camera, |a| vec![a.meta.camera.clone()]);
+        let by_lens = counts.by_key(Facet::Lens, |a| vec![a.meta.lens.clone()]);
+        let by_kind = counts.by_key(Facet::Kind, |a| vec![a.kind()]);
+        let by_year = counts.by_key(Facet::Year, |a| vec![a.meta.year()]);
+        let by_iso = counts.by_key(Facet::Iso, |a| vec![IsoBand::of(a.meta.iso)]);
+        let by_focal = counts.by_key(Facet::Focal, |a| vec![FocalBand::of(a.meta.focal_mm)]);
+        let orientations = counts.by_key(Facet::Orientation, |a| vec![PhotoOrientation::of(a)]);
+        let by_orientation =
+            PhotoOrientation::ALL.map(|o| orientations.get(&Some(o)).copied().unwrap_or(0));
+        let sharpness = counts.by_key(Facet::Sharpness, |a| vec![SharpnessBand::of(a)]);
+        let by_sharpness = SharpnessBand::ALL.map(|b| sharpness.get(&b).copied().unwrap_or(0));
+        let by_recent = DateRange::RECENT
+            .map(|range| counts.facet(Facet::Date, |a| range.contains(a.meta.captured)));
+        let by_missing =
+            MissingField::ALL.map(|field| counts.facet(Facet::Missing, |a| field.is_missing(a)));
+        // Counted here rather than in the facets because dates can arrive
+        // with the thumbnails, after those were built.
+        let by_month: std::collections::BTreeMap<(i32, u32), usize> = counts
+            .by_key(Facet::Date, |a| {
+                DateRange::month_of(a.meta.captured).into_iter().collect()
+            })
+            .into_iter()
+            .filter_map(|(range, n)| match range {
+                DateRange::Month { year, month } if n > 0 => Some(((year, month), n)),
+                _ => None,
+            })
+            .collect();
+        // Keywords are matched whatever their case, and listed as first seen.
+        let mut names: HashMap<String, String> = HashMap::new();
         for asset in &self.catalog.assets {
-            by_label[ColorLabel::ALL
-                .iter()
-                .position(|l| *l == asset.color_label)
-                .map_or(5, |p| p)] += 1;
-            by_stars[asset.rating.value().min(5) as usize] += 1;
-            if asset.develop.is_edited() {
-                edited += 1;
-            } else {
-                untouched += 1;
-            }
             for keyword in &asset.keywords {
-                let key = keyword.to_lowercase();
-                let entry = keywords.entry(key).or_insert_with(|| (keyword.clone(), 0));
-                entry.1 += 1;
+                names.entry(keyword.to_lowercase()).or_insert_with(|| keyword.clone());
             }
         }
-        let mut keyword_list: Vec<(String, usize)> = keywords.into_values().collect();
+        let by_keyword = counts.by_key(Facet::Keyword, |a| {
+            a.keywords.iter().map(|k| k.to_lowercase()).collect()
+        });
+        let mut keyword_list: Vec<(String, usize)> = names
+            .into_iter()
+            .map(|(key, name)| (name, by_keyword.get(&key).copied().unwrap_or(0)))
+            .collect();
         keyword_list.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
 
         let mut out: Vec<AnyElement> = Vec::new();
@@ -396,10 +439,10 @@ impl Workspace {
 
         // Flag
         let flag_rows: Vec<AnyElement> = [
-            (FilterMode::All, counts.total),
-            (FilterMode::Picked, counts.picked),
-            (FilterMode::Rejected, counts.rejected),
-            (FilterMode::Unflagged, counts.unflagged),
+            (FilterMode::All, counts.flag(FilterMode::All)),
+            (FilterMode::Picked, counts.flag(FilterMode::Picked)),
+            (FilterMode::Rejected, counts.flag(FilterMode::Rejected)),
+            (FilterMode::Unflagged, counts.flag(FilterMode::Unflagged)),
         ]
         .into_iter()
         .map(|(mode, count)| {
@@ -424,7 +467,7 @@ impl Workspace {
         flag_rows.push(self.facet_row(
             "filter-marked",
             "Marked for deletion",
-            marked,
+            counts.facet(Facet::Marked, |a| a.marked_delete),
             filters.marked == Some(true),
             Some(theme.danger),
             cx,
@@ -480,13 +523,13 @@ impl Workspace {
 
         // Star rating
         let mut rating_options = vec![
-            (RatingFilter::Any, counts.total),
-            (RatingFilter::Unrated, by_stars[0]),
+            (RatingFilter::Any, counts.rating(RatingFilter::Any)),
+            (RatingFilter::Unrated, counts.rating(RatingFilter::Unrated)),
         ];
         for n in 1..=5u8 {
             rating_options.push((
                 RatingFilter::AtLeast(n),
-                by_stars[n as usize..].iter().sum(),
+                counts.rating(RatingFilter::AtLeast(n)),
             ));
         }
         let rating_rows: Vec<AnyElement> = rating_options
@@ -512,7 +555,8 @@ impl Workspace {
         let mut rows = vec![self.facet_row(
             "filter-label-none",
             "No label",
-            by_label[5],
+            // Whatever isn't a colour is "no label".
+            label_count(None),
             filters.label == Some(ColorLabel::None),
             None,
             cx,
@@ -522,7 +566,7 @@ impl Workspace {
             rows.push(self.facet_row(
                 format!("filter-label-{}", label.label()),
                 label.label(),
-                by_label[i],
+                label_count(Some(i)),
                 filters.label == Some(label),
                 theme.color_label(label),
                 cx,
@@ -531,6 +575,58 @@ impl Workspace {
         }
         out.push(self.facet_group("COLOUR LABEL", rows));
 
+        // Square appears only when there are such photos (or it's active, so
+        // it can always be turned off).
+        let orientation_rows = PhotoOrientation::ALL
+            .into_iter()
+            .zip(by_orientation)
+            .filter(|(o, n)| {
+                *o != PhotoOrientation::Square || *n > 0 || filters.orientation == Some(*o)
+            })
+            .map(|(orientation, n)| {
+                self.facet_row(
+                    format!("filter-orientation-{}", orientation.label()),
+                    orientation.label(),
+                    n,
+                    filters.orientation == Some(orientation),
+                    None,
+                    cx,
+                    move |f| toggle(&mut f.orientation, orientation),
+                )
+            })
+            .collect();
+        out.push(self.facet_group("ORIENTATION", orientation_rows));
+
+        let sharpness_rows = SharpnessBand::ALL
+            .into_iter()
+            .zip(by_sharpness)
+            .filter(|(band, n)| {
+                *band != SharpnessBand::Unmeasured || *n > 0 || filters.sharpness == Some(*band)
+            })
+            .map(|(band, n)| {
+                self.facet_row(
+                    format!("filter-sharpness-{}", band.label()),
+                    band.label(),
+                    n,
+                    filters.sharpness == Some(band),
+                    None,
+                    cx,
+                    move |f| toggle(&mut f.sharpness, band),
+                )
+            })
+            .collect();
+        out.push(self.facet_group("SHARPNESS", sharpness_rows));
+        if by_sharpness[3] > 0 && !self.settings.culling.enabled {
+            out.push(
+                div()
+                    .pt_1()
+                    .text_size(sp(rustyedit_ui::type_size::SMALL))
+                    .text_color(theme.text_faint)
+                    .child("Turn on Settings \u{25B8} Culling to measure the rest.")
+                    .into_any_element(),
+            );
+        }
+
         if !facets.cameras.is_empty() {
             out.push(
                 self.facet_group(
@@ -538,12 +634,12 @@ impl Workspace {
                     facets
                         .cameras
                         .iter()
-                        .map(|(name, n)| {
+                        .map(|(name, _)| {
                             let value = name.clone();
                             self.facet_row(
                                 format!("filter-camera-{name}"),
                                 name.clone(),
-                                *n,
+                                by_camera.get(name).copied().unwrap_or(0),
                                 filters.camera.as_ref() == Some(name),
                                 None,
                                 cx,
@@ -561,12 +657,12 @@ impl Workspace {
                     facets
                         .lenses
                         .iter()
-                        .map(|(name, n)| {
+                        .map(|(name, _)| {
                             let value = name.clone();
                             self.facet_row(
                                 format!("filter-lens-{name}"),
                                 name.clone(),
-                                *n,
+                                by_lens.get(name).copied().unwrap_or(0),
                                 filters.lens.as_ref() == Some(name),
                                 None,
                                 cx,
@@ -583,12 +679,12 @@ impl Workspace {
                 facets
                     .kinds
                     .iter()
-                    .map(|(kind, n)| {
+                    .map(|(kind, _)| {
                         let value = kind.clone();
                         self.facet_row(
                             format!("filter-kind-{kind}"),
                             kind.clone(),
-                            *n,
+                            by_kind.get(kind).copied().unwrap_or(0),
                             filters.kind.as_ref() == Some(kind),
                             None,
                             cx,
@@ -605,22 +701,72 @@ impl Workspace {
                     facets
                         .years
                         .iter()
-                        .map(|(year, n)| {
+                        .map(|(year, _)| {
                             let year = *year;
                             self.facet_row(
                                 format!("filter-year-{year}"),
                                 year.to_string(),
-                                *n,
+                                by_year.get(&Some(year)).copied().unwrap_or(0),
                                 filters.year == Some(year),
                                 None,
                                 cx,
-                                move |f| toggle(&mut f.year, year),
+                                move |f| {
+                                    toggle(&mut f.year, year);
+                                    // A month of another year would leave
+                                    // nothing to show.
+                                    if let (Some(y), Some(DateRange::Month { year, .. })) =
+                                        (f.year, f.date)
+                                    {
+                                        if y != year {
+                                            f.date = None;
+                                        }
+                                    }
+                                },
                             )
                         })
                         .collect(),
                 ),
             );
         }
+        // Recent days, then the chosen year's months, or without one the
+        // latest twelve that have photos. The active choice is always
+        // listed, so it can be turned off.
+        let mut dates: Vec<(DateRange, usize)> =
+            DateRange::RECENT.into_iter().zip(by_recent).collect();
+        dates.extend(
+            by_month
+                .iter()
+                .rev()
+                .filter(|((year, _), _)| filters.year.is_none_or(|y| y == *year))
+                .take(12)
+                .map(|(&(year, month), &n)| (DateRange::Month { year, month }, n)),
+        );
+        if let Some(active) = filters.date {
+            if !dates.iter().any(|(range, _)| *range == active) {
+                let n = match active {
+                    DateRange::Month { year, month } => {
+                        by_month.get(&(year, month)).copied().unwrap_or(0)
+                    }
+                    _ => 0,
+                };
+                dates.push((active, n));
+            }
+        }
+        let date_rows = dates
+            .into_iter()
+            .map(|(range, n)| {
+                self.facet_row(
+                    format!("filter-date-{}", range.label()),
+                    range.label(),
+                    n,
+                    filters.date == Some(range),
+                    None,
+                    cx,
+                    move |f| toggle(&mut f.date, range),
+                )
+            })
+            .collect();
+        out.push(self.facet_group("DATE", date_rows));
         out.push(
             self.facet_group(
                 "ISO",
@@ -628,11 +774,11 @@ impl Workspace {
                     .into_iter()
                     .zip(facets.iso)
                     .filter(|(_, n)| *n > 0)
-                    .map(|(band, n)| {
+                    .map(|(band, _)| {
                         self.facet_row(
                             format!("filter-iso-{}", band.label()),
                             band.label(),
-                            n,
+                            by_iso.get(&Some(band)).copied().unwrap_or(0),
                             filters.iso == Some(band),
                             None,
                             cx,
@@ -649,11 +795,11 @@ impl Workspace {
                     .into_iter()
                     .zip(facets.focal)
                     .filter(|(_, n)| *n > 0)
-                    .map(|(band, n)| {
+                    .map(|(band, _)| {
                         self.facet_row(
                             format!("filter-focal-{}", band.label()),
                             band.label(),
-                            n,
+                            by_focal.get(&Some(band)).copied().unwrap_or(0),
                             filters.focal == Some(band),
                             None,
                             cx,
@@ -685,6 +831,22 @@ impl Workspace {
                 ),
             );
         }
+        let missing_rows = MissingField::ALL
+            .into_iter()
+            .zip(by_missing)
+            .map(|(field, n)| {
+                self.facet_row(
+                    format!("filter-missing-{}", field.label()),
+                    field.label(),
+                    n,
+                    filters.missing == Some(field),
+                    None,
+                    cx,
+                    move |f| toggle(&mut f.missing, field),
+                )
+            })
+            .collect();
+        out.push(self.facet_group("MISSING METADATA", missing_rows));
         out.push(self.facet_group(
             "EDITS",
             vec![

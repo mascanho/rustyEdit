@@ -146,6 +146,7 @@ impl Workspace {
                     }
                 }
                 if changed {
+                    this.refresh_filtered_view(cx);
                     this.mark_catalog_dirty(cx);
                 }
                 cx.notify();

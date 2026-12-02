@@ -301,6 +301,7 @@ impl Workspace {
         if !rotated.is_empty() {
             self.refresh_asset_thumbnails(&rotated, cx);
         }
+        self.refresh_filtered_view(cx);
         self.refresh_live_preview(cx);
         cx.notify();
     }

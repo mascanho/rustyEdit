@@ -197,6 +197,10 @@ pub struct Catalog {
     /// For a photo that is half of a RAW + JPEG pair, the other half.
     #[serde(skip)]
     companions: Vec<Option<u32>>,
+    /// Photos that are the half of a pair that isn't shown. Worked out with
+    /// the index, since looking at paths is slow.
+    #[serde(skip)]
+    pair_hidden: Vec<bool>,
     /// RAWs whose stacked pair is open, showing the JPEG too.
     #[serde(skip)]
     open_pairs: HashSet<u32>,
@@ -220,6 +224,7 @@ impl Catalog {
             counts: CatalogCounts::default(),
             pair_view: PairView::Both,
             companions: Vec::new(),
+            pair_hidden: Vec::new(),
             open_pairs: HashSet::new(),
         };
         catalog.rebuild_index();
@@ -268,63 +273,13 @@ impl Catalog {
         }
         self.counts = counts;
 
-        let mut passing: Vec<usize> = Vec::new();
-        if self.collapsed_stacks.is_empty() {
-            passing.extend(
-                self.assets
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, asset)| self.passes(asset))
-                    .map(|(ix, _)| ix),
-            );
-        } else {
-            // A collapsed stack shows one photo: its cover if that passes the
-            // filters, otherwise its first passing member.
-            let mut chosen: HashMap<u64, (usize, bool)> = HashMap::new();
-            for (ix, asset) in self.assets.iter().enumerate() {
-                if !self.passes(asset) {
-                    continue;
-                }
-                match asset.stack_id {
-                    Some(sid) if self.collapsed_stacks.contains(&sid) => {
-                        match chosen.get_mut(&sid) {
-                            None => {
-                                chosen.insert(sid, (ix, asset.stack_cover));
-                            }
-                            Some((current, current_is_cover)) => {
-                                if !*current_is_cover && asset.stack_cover {
-                                    *current = ix;
-                                    *current_is_cover = true;
-                                }
-                            }
-                        }
-                    }
-                    _ => passing.push(ix),
-                }
-            }
-            passing.extend(chosen.into_values().map(|(ix, _)| ix));
-        }
-
-        // One photo per RAW + JPEG shot, when asked for.
+        // One photo per RAW + JPEG shot, when asked for (see `collapse`).
         self.companions = find_companions(&self.assets);
-        if self.pair_view != PairView::Both {
-            let (view, companions, assets, open) =
-                (self.pair_view, &self.companions, &self.assets, &self.open_pairs);
-            passing.retain(|&ix| {
-                if companions.get(ix).copied().flatten().is_none() {
-                    return true;
-                }
-                let raw = crate::asset::is_raw_path(&assets[ix].path);
-                match view {
-                    PairView::Raw => raw,
-                    PairView::Jpeg => !raw,
-                    PairView::Stack => {
-                        raw || companions[ix].is_some_and(|other| open.contains(&other))
-                    }
-                    PairView::Both => true,
-                }
-            });
-        }
+        self.pair_hidden = (0..self.assets.len()).map(|ix| self.hidden_in_pair(ix)).collect();
+        let mut passing: Vec<usize> = (0..self.assets.len())
+            .filter(|&ix| self.passes(&self.assets[ix]))
+            .collect();
+        self.collapse(&mut passing);
 
         if self.rank.is_empty() {
             passing.sort_unstable();
@@ -333,6 +288,67 @@ impl Catalog {
             passing.sort_unstable_by_key(|&ix| rank[ix]);
         }
         self.visible = passing;
+    }
+
+    /// Reduces photos that pass the filters (in ascending order) to the
+    /// ones that show: one per collapsed stack, and the chosen half of each
+    /// RAW + JPEG pair.
+    fn collapse(&self, passing: &mut Vec<usize>) {
+        if !self.collapsed_stacks.is_empty() {
+            // A collapsed stack shows one photo: its cover if that passes
+            // the filters, otherwise its first passing member.
+            let mut chosen: HashMap<u64, (usize, bool)> = HashMap::new();
+            passing.retain(|&ix| {
+                let asset = &self.assets[ix];
+                match asset.stack_id {
+                    Some(sid) if self.collapsed_stacks.contains(&sid) => {
+                        let entry = chosen.entry(sid).or_insert((ix, asset.stack_cover));
+                        if !entry.1 && asset.stack_cover {
+                            *entry = (ix, true);
+                        }
+                        false
+                    }
+                    _ => true,
+                }
+            });
+            passing.extend(chosen.into_values().map(|(ix, _)| ix));
+        }
+        passing.retain(|&ix| !self.pair_hidden.get(ix).copied().unwrap_or(false));
+    }
+
+    /// Whether `ix` is the half of a RAW + JPEG pair that isn't shown.
+    fn hidden_in_pair(&self, ix: usize) -> bool {
+        let Some(other) = self.companions.get(ix).copied().flatten() else {
+            return false;
+        };
+        let raw = crate::asset::is_raw_path(&self.assets[ix].path);
+        match self.pair_view {
+            PairView::Both => false,
+            PairView::Raw => !raw,
+            PairView::Jpeg => raw,
+            PairView::Stack => !raw && !self.open_pairs.contains(&other),
+        }
+    }
+
+    /// How many photos show when exactly `passing` (ascending) pass the
+    /// filters.
+    pub(crate) fn shown_of(&self, mut passing: Vec<usize>) -> usize {
+        self.collapse(&mut passing);
+        passing.len()
+    }
+
+    /// Whether `asset` can show at all, whatever the filters.
+    pub(crate) fn available(&self, asset: &Asset) -> bool {
+        !asset.missing && Self::in_scope(&self.scope, asset)
+    }
+
+    /// How many photos would show with no filters set.
+    pub fn unfiltered_count(&self) -> usize {
+        self.shown_of(
+            (0..self.assets.len())
+                .filter(|&ix| self.available(&self.assets[ix]))
+                .collect(),
+        )
     }
 
     /// The other half of `index`'s RAW + JPEG pair, if it is in one.
@@ -493,7 +509,8 @@ impl Catalog {
         let Some(asset) = self.assets.get(index) else {
             return;
         };
-        let passes = self.passes(asset);
+        let passes = self.passes(asset)
+            && !self.pair_hidden.get(index).copied().unwrap_or(false);
         let key = self.rank_of(index);
         let found = self
             .visible
@@ -767,6 +784,7 @@ impl Catalog {
             asset.color_label = new;
             asset.record_change("Colour label", old.label(), new.label());
         }
+        self.sync_visibility(index);
     }
 
     /// Puts an asset's editable state back exactly as captured (for undo and

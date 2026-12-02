@@ -14,6 +14,8 @@ mod develop;
 mod duplicates;
 mod export;
 mod fuji_recipe;
+mod filter_counts;
+mod filter_kinds;
 mod filters;
 mod frame;
 mod flag;
@@ -60,7 +62,9 @@ pub use export::{
     ExportOptions, ExportPngCompression, ExportPreset, ExportScope, ExportSharpen, ExportSize,
     ExportSubfolder, Watermark, WatermarkPosition,
 };
-pub use filters::{FilterSet, FocalBand, IsoBand};
+pub use filter_kinds::{set_utc_offset, DateRange, MissingField, SharpnessBand};
+pub use filter_counts::FilterCounts;
+pub use filters::{Facet, FilterSet, FocalBand, IsoBand, PhotoOrientation};
 pub use flag::Flag;
 pub use frame::{FrameSettings, FrameStyle, FRAME_GROUPS};
 pub use gradients::{Dab, PackedDab, Gradient, GradientKind, DAB_SPACING, MAX_DABS, STROKE_FEATHER, Gradients, LocalAdjust, LocalProp, MAX_GRADIENTS};

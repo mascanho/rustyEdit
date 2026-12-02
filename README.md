@@ -42,7 +42,7 @@ This is an active, evolving personal project — expect rough edges, and treat i
 
 - Grid and filmstrip views, a large single-photo Loupe, side-by-side Compare and multi-photo Survey;
 - Stacks (by hand or auto, by capture time), virtual copies, albums/collections, keyword tagging with autocomplete;
-- Search and facet filters — colour label, camera, lens, file type, year, ISO, focal length, edited state;
+- Search and facet filters — colour label, camera, lens, file type, year, ISO, capture date, focal length, orientation, sharpness, missing metadata, edited state;
 - Smart culling: **Pick best of each burst**, **Reject soft photos**, **Reject bad exposures**, plus flags, 0–5 star ratings and colour labels;
 - Exact and visually-similar duplicate detection (sampled content hash + perceptual hash);
 - A folder-tree Navigator, multiple named catalogs, and folder sync that picks up new/removed files without losing existing edits;

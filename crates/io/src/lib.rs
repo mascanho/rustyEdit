@@ -21,6 +21,7 @@ pub mod zine_raster;
 pub mod zine_web;
 mod zip_store;
 mod lens_db;
+mod local_time;
 mod preset_store;
 mod scan;
 mod settings_store;
@@ -54,6 +55,7 @@ pub use preset_store::{
     export_to as export_presets, import_from as import_presets, load as load_presets,
     save as save_presets,
 };
+pub use local_time::local_utc_offset;
 pub use focus::read_focus_point;
 pub use import_scan::read_import_candidates;
 pub use metadata::{read_gps, read_metadata, read_photo_meta, MetaGroup, Metadata};

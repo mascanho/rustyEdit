@@ -248,6 +248,8 @@ pub(crate) fn apply_key_bindings(cx: &mut App) {
 }
 
 fn main() {
+    // For the date filters ("Today", "Last 7 days").
+    rustyedit_core::set_utc_offset(rustyedit_io::local_utc_offset());
     Application::new().run(|cx: &mut App| {
         apply_key_bindings(cx);
 
