@@ -984,9 +984,11 @@ impl Workspace {
         // The edited thumbnail stands in until the first render is ready.
         let selected = self.catalog.selected;
         self.ensure_edited_thumbnails(&[selected], cx);
-        if self.source_image_for != self.catalog.selected_asset().map(|a| a.id) {
-            self.load_source_image(cx);
-        }
+        // Decodes the photo if it isn't yet, else renders it again: picking
+        // it in the grid keeps the decoded photo but drops its render (and
+        // edits made outside Develop aren't rendered), which left the
+        // viewer on the small thumbnail, looking soft.
+        self.refresh_live_preview(cx);
         if self.info_visible {
             self.request_metadata(cx);
         }
