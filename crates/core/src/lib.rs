@@ -3,6 +3,7 @@
 //! model can be reasoned about and tested in isolation.
 
 mod albums;
+pub mod auto_mask;
 mod asset;
 mod catalog;
 mod catalog_def;
@@ -67,7 +68,8 @@ pub use filter_counts::FilterCounts;
 pub use filters::{Facet, FilterSet, FocalBand, IsoBand, PhotoOrientation};
 pub use flag::Flag;
 pub use frame::{FrameSettings, FrameStyle, FRAME_GROUPS};
-pub use gradients::{Dab, PackedDab, Gradient, GradientKind, DAB_SPACING, MAX_DABS, STROKE_FEATHER, Gradients, LocalAdjust, LocalProp, MAX_GRADIENTS};
+pub use auto_mask::{AutoMask, MaskRaster};
+pub use gradients::{for_each_group, MaskCombine, Dab, PackedDab, Gradient, GradientKind, DAB_SPACING, MAX_DABS, STROKE_FEATHER, Gradients, LocalAdjust, LocalProp, MAX_GRADIENTS};
 pub use grading::{ColorGrading, Grade, GradeProp, ToneZone};
 pub use histogram::{
     luma8, Clipping, Histogram, HistogramChannel, ScopeMode, Scopes, TonalZone, VECTOR_SIZE,

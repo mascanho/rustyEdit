@@ -1,0 +1,18 @@
+[package]
+name = "rustyedit-automask"
+version.workspace = true
+edition.workspace = true
+description = "Automatic subject and sky masks, found by small models run on this computer."
+
+[dependencies]
+rustyedit-core = { path = "../core" }
+rustyedit-io = { path = "../io" }
+rustyedit-processing = { path = "../processing" }
+# ONNX Runtime, linked statically (its prebuilt library is fetched at build
+# time and cached). Pinned: the 2.0 API is still a release candidate.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "download-binaries", "copy-dylibs", "api-31", "tls-native"] }
+ndarray = "0.17"
+image = { version = "0.25", default-features = false, features = ["png"] }
+sha2 = "0.10"
+anyhow = "1"
+dirs = "5"

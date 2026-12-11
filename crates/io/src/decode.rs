@@ -69,6 +69,12 @@ pub fn open_image(path: &Path) -> anyhow::Result<DynamicImage> {
 /// [`open_image`] for RAW layouts the GPU path doesn't handle. Does real
 /// decode work; call off the UI thread.
 pub fn open_for_develop(path: &Path) -> anyhow::Result<rustyedit_processing::DevelopSource> {
+    // Marked with the photo, so renders find its automatic masks.
+    let photo = rustyedit_processing::auto_masks::photo_key(path);
+    open_source(path).map(|source| source.with_origin(photo))
+}
+
+fn open_source(path: &Path) -> anyhow::Result<rustyedit_processing::DevelopSource> {
     use rustyedit_processing::DevelopSource;
     if is_raw(path) {
         if let Ok(raw) = rawler::decode_file(path) {

@@ -100,6 +100,9 @@ pub(crate) enum Pixels {
 #[derive(Clone)]
 pub struct DevelopSource {
     pub(crate) id: u64,
+    /// The photo this came from ([`crate::auto_masks::photo_key`]), for
+    /// its automatic masks; 0 when unknown.
+    origin: u64,
     width: u32,
     height: u32,
     pub(crate) pixels: Arc<Pixels>,
@@ -114,10 +117,22 @@ impl DevelopSource {
     fn new(width: u32, height: u32, pixels: Pixels) -> Self {
         Self {
             id: next_id(),
+            origin: 0,
             width,
             height,
             pixels: Arc::new(pixels),
         }
+    }
+
+    /// Marks this as made from the photo with key `origin`, so renders
+    /// find its automatic masks.
+    pub fn with_origin(mut self, origin: u64) -> Self {
+        self.origin = origin;
+        self
+    }
+
+    pub fn origin(&self) -> u64 {
+        self.origin
     }
 
     /// An ordinary image in the colour space its ICC profile `icc`

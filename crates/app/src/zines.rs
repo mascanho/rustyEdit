@@ -1013,6 +1013,7 @@ fn make_zine(
 /// `edge` pixels.
 pub(crate) fn render_photo_rgb(asset: &Asset, edge: u32) -> anyhow::Result<image::RgbImage> {
     let source = rustyedit_io::open_for_develop(&asset.path)?;
+    crate::export::make_auto_masks(&source, asset);
     let mut rgb = rustyedit_processing::render_export(
         &source,
         &asset.develop,

@@ -118,6 +118,19 @@ impl Workspace {
                 cancellable: false,
             });
         }
+        for (title, progress) in self.auto_mask_activity() {
+            out.push(Activity {
+                id: "auto-mask",
+                icon: Icon::Auto,
+                title,
+                detail: match progress {
+                    Some(p) => format!("{:.0}%", p * 100.0),
+                    None => "On this computer".to_string(),
+                },
+                progress,
+                cancellable: false,
+            });
+        }
         let backlog = self.edited_thumbs.backlog();
         if backlog >= THUMBNAIL_THRESHOLD {
             out.push(Activity {

@@ -59,19 +59,55 @@ impl Workspace {
             DockSide::Right => ("rail-right", PanelSide::Right),
         };
         let develop = self.mode == crate::workspace::Mode::Develop;
-        let buttons = RailTool::for_side(side)
-            .iter()
-            .filter(|tool| develop || **tool != RailTool::Frames)
-            .map(|&tool| RailButton {
-                id: format!("{id}-{}", tool.label()).into(),
-                icon: rail_icon(tool),
-                tooltip: tool.label().into(),
-                active: active == Some(tool),
-                on_click: Box::new(cx.listener(move |this, _, _window, cx| {
-                    this.toggle_rail_tool(side, tool, cx);
-                })),
-            })
-            .collect();
+        // Beside Develop's editing panel the rail switches what the panel
+        // shows: the adjustments, or the masks and their layers. (The
+        // Library's tools there had nothing to show in Develop.)
+        let buttons = if develop && side == self.develop_panel_side() {
+            let masks = self.develop_ui.masks_panel;
+            let count = self
+                .catalog
+                .selected_asset()
+                .map_or(0, |a| a.develop.gradients.len());
+            vec![
+                RailButton {
+                    id: format!("{id}-develop-edit").into(),
+                    icon: Icon::Adjust,
+                    tooltip: "Edit: the adjustments".into(),
+                    active: !masks,
+                    on_click: Box::new(cx.listener(|this, _, _window, cx| {
+                        this.show_masks_panel(false, cx);
+                    })),
+                },
+                RailButton {
+                    id: format!("{id}-develop-masks").into(),
+                    icon: Icon::Masks,
+                    tooltip: if count == 0 {
+                        "Masks: local adjustments".into()
+                    } else {
+                        format!("Masks ({count})").into()
+                    },
+                    active: masks,
+                    on_click: Box::new(cx.listener(|this, _, _window, cx| {
+                        let open = !this.develop_ui.masks_panel;
+                        this.show_masks_panel(open, cx);
+                    })),
+                },
+            ]
+        } else {
+            RailTool::for_side(side)
+                .iter()
+                .filter(|tool| develop || **tool != RailTool::Frames)
+                .map(|&tool| RailButton {
+                    id: format!("{id}-{}", tool.label()).into(),
+                    icon: rail_icon(tool),
+                    tooltip: tool.label().into(),
+                    active: active == Some(tool),
+                    on_click: Box::new(cx.listener(move |this, _, _window, cx| {
+                        this.toggle_rail_tool(side, tool, cx);
+                    })),
+                })
+                .collect()
+        };
         // The rail beside Develop's editing panel also holds the
         // composition guides, the view options and the Before / After bar's
         // switch, which act on the photo; the Library's right rail, that

@@ -6,6 +6,7 @@ members = [
     "crates/processing",
     "crates/ui",
     "crates/app",
+    "crates/automask",
 ]
 
 [workspace.package]

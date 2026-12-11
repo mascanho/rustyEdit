@@ -2,13 +2,17 @@
 //! strongly its mask covers the pixel.
 
 use image::{imageops, RgbImage};
-use rustyedit_core::{DevelopSettings, Gradient, LocalAdjust};
+use std::sync::Arc;
+
+use rustyedit_core::{DevelopSettings, Gradient, LocalAdjust, MaskRaster};
 
 use super::{effects::Dehaze, grading::Grading, luma};
 
 pub(crate) struct LocalAdjustments {
     /// Gradients as drawn on the rendered (rotated) image.
     gradients: Vec<Gradient>,
+    /// The picture of each automatic mask, in the same order.
+    rasters: Vec<Option<Arc<MaskRaster>>>,
     width: f32,
     height: f32,
     /// The photo blurred wide (for local clarity) and narrow (for local
@@ -26,11 +30,11 @@ impl LocalAdjustments {
             return None;
         }
         let (width, height) = image.dimensions();
+        // Each group's layers, its first carrying the adjustments.
         let gradients: Vec<Gradient> = settings
             .gradients
-            .as_slice()
+            .rendered()
             .iter()
-            .filter(|g| g.is_visible())
             .map(|g| g.on_display(settings))
             .collect();
         // Blur radii follow the photo's size, so a layer looks the same on
@@ -52,6 +56,7 @@ impl LocalAdjustments {
             .map(|g| Grading::new(&g.adjust.grading))
             .collect();
         Some(Self {
+            rasters: crate::auto_masks::for_layers(&gradients),
             gradients,
             width: width as f32,
             height: height as f32,
@@ -63,35 +68,40 @@ impl LocalAdjustments {
 
     pub(crate) fn apply(&self, mut rgb: [f32; 3], x: u32, y: u32) -> [f32; 3] {
         let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
-        for (gradient, grading) in self.gradients.iter().zip(&self.gradings) {
-            let mut mask = gradient.mask_at(px, py, self.width, self.height);
-            // Brightness and colour ranges narrow the layer, judged on the
-            // pixel as the layers before it left it.
-            if mask > 0.001 && gradient.has_range() {
-                mask *= gradient.range_at(rgb);
-            }
-            if mask > 0.001 {
-                let blur = |image: &Option<RgbImage>| {
-                    image.as_ref().map(|image| {
-                        let p =
-                            image.get_pixel(x.min(image.width() - 1), y.min(image.height() - 1));
-                        [
-                            p[0] as f32 / 255.0,
-                            p[1] as f32 / 255.0,
-                            p[2] as f32 / 255.0,
-                        ]
-                    })
-                };
-                rgb = adjust(
-                    rgb,
-                    &gradient.adjust,
-                    mask,
-                    blur(&self.wide),
-                    blur(&self.narrow),
-                    grading.as_ref(),
-                );
-            }
-        }
+        let blur = |image: &Option<RgbImage>| {
+            image.as_ref().map(|image| {
+                let p = image.get_pixel(x.min(image.width() - 1), y.min(image.height() - 1));
+                [p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0]
+            })
+        };
+        let layers = &self.gradients;
+        rustyedit_core::for_each_group(
+            layers,
+            &mut rgb,
+            |rgb, i| {
+                let g = &layers[i];
+                let mut mask =
+                    g.shape_with(self.rasters[i].as_deref(), px, py, self.width, self.height);
+                // Brightness and colour ranges narrow the layer, judged on
+                // the pixel as the groups before it left it.
+                if mask > 0.001 && g.has_range() {
+                    mask *= g.range_at(*rgb);
+                }
+                mask
+            },
+            |rgb, base, mask| {
+                if mask > 0.001 {
+                    *rgb = adjust(
+                        *rgb,
+                        &layers[base].adjust,
+                        mask,
+                        blur(&self.wide),
+                        blur(&self.narrow),
+                        self.gradings[base].as_ref(),
+                    );
+                }
+            },
+        );
         rgb
     }
 }

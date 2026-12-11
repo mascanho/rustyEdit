@@ -69,7 +69,10 @@ const SRC_RGB16: u32 = 1u;
 const SRC_HALF: u32 = 2u;
 
 // Floats per gradient layer in `aux` (see gpu.rs `gradient_floats`).
-const GRADIENT_STRIDE: u32 = 232u;
+const GRADIENT_STRIDE: u32 = 233u;
+// Where in a layer's floats it says how it joins the one before it:
+// 0 its own layer, 1 add, 2 subtract, 3 intersect.
+const COMBINE_AT: u32 = 232u;
 const DAB_FLOATS: u32 = 40u;
 // Entries per channel of the tone curve tables.
 const CURVE_STEPS: u32 = 1024u;
@@ -943,16 +946,76 @@ fn dehaze(c: vec3<f32>, a: f32) -> vec3<f32> {
     return c + (vec3<f32>(0.9) - c) * -a * 0.5;
 }
 
+/// Byte `index` of an automatic mask's picture at `at` in `aux` (four to
+/// a float; see gpu.rs `Planner::auto_mask`), as 0..=1.
+fn auto_mask_byte(at: u32, index: u32) -> f32 {
+    let word = bitcast<u32>(aux[at + index / 4u]);
+    return f32((word >> ((index % 4u) * 8u)) & 255u) / 255.0;
+}
+
+/// Gradient::mask_with for an automatic mask: its picture at (`u`, `v`),
+/// fractions of the photo as shown, turned back to the photo as decoded
+/// (auto_mask.rs `unturn`) and blended between the nearest pixels.
+fn auto_mask_at(g: u32, u: f32, v: f32) -> f32 {
+    let w = u32(aux[g + 2u]);
+    let h = u32(aux[g + 3u]);
+    if (w == 0u || h == 0u) {
+        return 0.0;
+    }
+    let at = u32(aux[g + 1u]);
+    let turn = u32(aux[g + 4u]);
+    var s = vec2<f32>(u, v);
+    let q = turn & 3u;
+    if (q == 1u) {
+        s = vec2<f32>(v, 1.0 - u);
+    } else if (q == 2u) {
+        s = vec2<f32>(1.0 - u, 1.0 - v);
+    } else if (q == 3u) {
+        s = vec2<f32>(1.0 - v, u);
+    }
+    if ((turn & 4u) != 0u) { s.x = 1.0 - s.x; }
+    if ((turn & 8u) != 0u) { s.y = 1.0 - s.y; }
+    let fx = clamp(s.x * f32(w) - 0.5, 0.0, f32(w - 1u));
+    let fy = clamp(s.y * f32(h) - 0.5, 0.0, f32(h - 1u));
+    let x0 = u32(fx);
+    let y0 = u32(fy);
+    let x1 = min(x0 + 1u, w - 1u);
+    let y1 = min(y0 + 1u, h - 1u);
+    let tx = fx - f32(x0);
+    let ty = fy - f32(y0);
+    let top = mix(auto_mask_byte(at, y0 * w + x0), auto_mask_byte(at, y0 * w + x1), tx);
+    let bottom = mix(auto_mask_byte(at, y1 * w + x0), auto_mask_byte(at, y1 * w + x1), tx);
+    let found = mix(top, bottom, ty);
+    if (aux[g + 5u] > 0.5) {
+        return 1.0 - found;
+    }
+    return found;
+}
+
 /// Gradient::mask_at for the layer at `g` in `aux`, at a position of the
 /// full image.
 fn mask_at(g: u32, x: f32, y: f32) -> f32 {
+    return shape_at(g, x, y) * layer_strength(g);
+}
+
+/// Gradient::strength: the layer's opacity as 0..1.
+fn layer_strength(g: u32) -> f32 {
+    return clamp(aux[g + 9u] / 100.0, 0.0, 1.0);
+}
+
+/// Gradient::shape_with: the mask before the layer's opacity.
+fn shape_at(g: u32, x: f32, y: f32) -> f32 {
     let width = f32(p.full_w);
     let height = f32(p.full_h);
+    // 0 linear, 1 radial, 2 brush, 3 range, 4 automatic.
+    let kind = u32(aux[g] + 0.5);
     var strength: f32;
-    if (aux[g] > 2.5) {
+    if (kind == 4u) {
+        strength = auto_mask_at(g, x / width, y / height);
+    } else if (kind == 3u) {
         // Range: everywhere (the ranges narrow it).
         strength = 1.0;
-    } else if (aux[g] > 1.5) {
+    } else if (kind == 2u) {
         // Brush: only strokes, painted below.
         strength = 0.0;
     } else if (aux[g] < 0.5) {
@@ -988,12 +1051,12 @@ fn mask_at(g: u32, x: f32, y: f32) -> f32 {
         }
     }
     // Gradient::paint_over: strokes add to the shape, erasers take away.
-    if (aux[g] < 2.5) {
+    if (kind != 3u) {
         let long = max(width, height);
         // A brush layer's strokes are as soft as its feather; a gradient's
         // have a fixed half-soft edge.
         var feather = 0.5;
-        if (aux[g] > 1.5) { feather = clamp(aux[g + 7u], 0.0, 1.0); }
+        if (kind == 2u) { feather = clamp(aux[g + 7u], 0.0, 1.0); }
         let inner = 1.0 - feather;
         let count = u32(aux[g + 31u]);
         for (var n = 0u; n < count; n++) {
@@ -1021,7 +1084,7 @@ fn mask_at(g: u32, x: f32, y: f32) -> f32 {
     if (aux[g + 8u] > 0.5) {
         strength = 1.0 - strength;
     }
-    return strength * clamp(aux[g + 9u] / 100.0, 0.0, 1.0);
+    return strength;
 }
 
 /// Gradient::range_at: how much the layer's brightness and colour ranges
@@ -1162,14 +1225,41 @@ fn finish(@builtin(global_invocation_id) id: vec3<u32>) {
     if ((p.flags & F_LOCAL) != 0u) {
         let x = f32(p.off_x + id.x) + 0.5;
         let y = f32(p.off_y + id.y) + 0.5;
-        for (var n = 0u; n < p.gradient_count; n++) {
-            let g = p.gradient_offset + n * GRADIENT_STRIDE;
-            var m = mask_at(g, x, y);
+        // gradients.rs for_each_group: a group's first layer, then the
+        // layers joined to it reshaping its mask.
+        var n = 0u;
+        loop {
+            if (n >= p.gradient_count) { break; }
+            let base = p.gradient_offset + n * GRADIENT_STRIDE;
+            var m = shape_at(base, x, y);
             if (m > 0.001) {
-                m = m * range_at(g, c);
+                m = m * range_at(base, c);
             }
+            n = n + 1u;
+            loop {
+                if (n >= p.gradient_count) { break; }
+                let g = p.gradient_offset + n * GRADIENT_STRIDE;
+                let mode = u32(aux[g + COMBINE_AT] + 0.5);
+                if (mode == 0u) { break; }
+                if (mode == 1u || m > 0.0) {
+                    var o = shape_at(g, x, y);
+                    if (o > 0.001) {
+                        o = o * range_at(g, c);
+                    }
+                    o = o * layer_strength(g);
+                    if (mode == 1u) {
+                        m = m + o - m * o;
+                    } else if (mode == 2u) {
+                        m = m * (1.0 - o);
+                    } else {
+                        m = m * o;
+                    }
+                }
+                n = n + 1u;
+            }
+            m = clamp(m * layer_strength(base), 0.0, 1.0);
             if (m > 0.001) {
-                c = local_adjust(c, g, m, i);
+                c = local_adjust(c, base, m, i);
             }
         }
     }

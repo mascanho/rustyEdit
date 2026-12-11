@@ -12,6 +12,7 @@ rustyedit-core = { path = "../core" }
 rustyedit-io = { path = "../io" }
 rustyedit-processing = { path = "../processing" }
 rustyedit-ui = { path = "../ui" }
+rustyedit-automask = { path = "../automask" }
 gpui = { version = "0.2.2", features = ["macos-blade"] }
 rfd = "0.17"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "tiff", "bmp"] }

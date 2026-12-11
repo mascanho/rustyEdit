@@ -68,6 +68,8 @@ pub enum Icon {
     Crop,
     /// A band between two ticks: a brightness / colour range mask.
     RangeMask,
+    /// Two overlapping circles: masks and how they combine.
+    Masks,
     Clipping,
     ZoomIn,
     Minus,
@@ -480,6 +482,10 @@ fn paint_icon(window: &mut Window, bounds: Bounds<Pixels>, icon: Icon, color: Hs
         Icon::RemoveCircle => {
             pen.circle(8.0, 8.0, 6.0);
             pen.line(&[(5.0, 8.0), (11.0, 8.0)]);
+        }
+        Icon::Masks => {
+            pen.circle(6.0, 8.0, 4.2);
+            pen.circle(10.0, 8.0, 4.2);
         }
         Icon::RangeMask => {
             pen.line(&[(2.0, 8.0), (14.0, 8.0)]);

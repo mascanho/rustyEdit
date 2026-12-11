@@ -54,7 +54,9 @@ This is an active, evolving personal project — expect rough edges, and treat i
 - **Crop & Straighten** with shape presets, plus automatic upright/level detection;
 - **Lens Corrections** — distortion, vignetting and chromatic aberration, matched against the [Lensfun](https://lensfun.github.io) database (if installed) or fitted automatically from the photo itself;
 - **Retouch** (Heal/Clone spot removal) and **Content-aware Remove**;
-- **Linear and Radial Gradient masks**, each with its own local adjustments;
+- **Linear and Radial Gradient masks**, brush and range masks, each with its own local adjustments;
+- **Automatic masks** — select the subject, the sky or the background in one click. Small models find them on this computer (the subject model ships with the app; the sky model is a one-time 176 MB download, after asking); refine them with the brush or a brightness/colour range;
+- **Combine masks**: add, subtract or intersect masks to shape one ("the subject, minus the brushed-out hand", "the sky, only in the top third"). Masks, their layers and settings have their own **Masks panel** on the rail beside the adjustments, with a before / after for a single mask and a choice of overlay colour;
 - **Lens Blur** — adjustable amount, boost, falloff and bokeh shape, with a focus point/plane picked on the photo;
 - **Frames** — mats, instant-film borders, film rebates, gilded mouldings;
 - Composition guides (thirds, a finer grid, golden ratio, a Fibonacci spiral, golden triangles, diagonals, centre cross);
@@ -89,11 +91,12 @@ This is an active, evolving personal project — expect rough edges, and treat i
 
 ## 🏗️ Architecture
 
-RustyEdit is a Rust workspace of five crates:
+RustyEdit is a Rust workspace of six crates:
 
 - **`rustyedit-core`** — the domain model: assets, catalogs, Develop settings, curves, history, presets. No UI or filesystem dependency, so it's cheap to test in isolation.
 - **`rustyedit-processing`** — the non-destructive edit pipeline: RAW development, lens/geometry corrections, tone/colour/detail, finishing (curves, mixer, grading, gradients), crop, HDR merge, lens blur, and colour-space conversion. Every stage runs on the GPU (via [wgpu](https://wgpu.rs/)) in 16-bit floats when one's available, with CPU implementations as the reference and fallback.
 - **`rustyedit-io`** — filesystem concerns: folder scanning, thumbnail generation and caching, catalog persistence, XMP sidecars, zine rendering (PDF/web/EPUB), kept free of any UI dependency so it can run on background threads.
+- **`rustyedit-automask`** — automatic subject and sky masks: runs the models in [`assets/models`](assets/models/README.md) with [ONNX Runtime](https://onnxruntime.ai/) (through [`ort`](https://crates.io/crates/ort)) and fits their answers to the photo's edges.
 - **`rustyedit-ui`** — shared GPUI widgets: sliders, panels, icons, the design system the rest of the app is built from.
 - **`rustyedit`** (`crates/app`) — the window, menus, keybindings, and every screen (Library, Develop, Export, Zines), built on [GPUI](https://www.gpui.rs/).
 
@@ -108,6 +111,8 @@ git clone https://github.com/mascanho/rustyEdit.git
 cd rustyEdit
 cargo run -p rustyedit
 ```
+
+The first build downloads a prebuilt ONNX Runtime library (for the automatic masks), which is linked into the app; later builds use the cached copy.
 
 On macOS, `./scripts/bundle-mac.sh` builds a release binary into a proper `RustyEdit.app` (with the icon, so Finder, Spotlight and the Dock show it correctly) at `target/release/bundle/RustyEdit.app`.
 

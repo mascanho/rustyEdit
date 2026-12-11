@@ -21,6 +21,7 @@
 //! fallback; they work in 8 bits between stages.
 
 mod auto;
+pub mod auto_masks;
 mod camera;
 mod cms;
 mod color;
@@ -95,8 +96,7 @@ pub fn render_export(
     sharpen: Option<(f32, i32)>,
     space: &OutputSpace,
 ) -> RgbImage {
-    // Sections switched off in the panel render as if untouched.
-    let settings = &settings.effective();
+    let settings = &for_render(settings, source);
     let output = gpu::Output::Rgb {
         fit: long_edge,
         sharpen,
@@ -134,7 +134,7 @@ pub fn render_export16(
     sharpen: Option<(f32, i32)>,
     space: &OutputSpace,
 ) -> image::ImageBuffer<image::Rgb<u16>, Vec<u16>> {
-    let effective = settings.effective();
+    let effective = for_render(settings, source);
     let output = gpu::Output::Rgb {
         fit: long_edge,
         sharpen,
@@ -148,6 +148,15 @@ pub fn render_export16(
     let (w, h) = rgb.dimensions();
     let samples: Vec<u16> = rgb.as_raw().iter().map(|&v| v as u16 * 257).collect();
     image::ImageBuffer::from_raw(w, h, samples).expect("same number of samples")
+}
+
+/// The settings a render of `source` uses: sections switched off in the
+/// panel as if untouched, and the mask layers told which photo this is,
+/// so automatic masks find their picture.
+fn for_render(settings: &DevelopSettings, source: &DevelopSource) -> DevelopSettings {
+    let mut effective = settings.effective();
+    effective.gradients.bind_photo(source.origin());
+    effective
 }
 
 /// The size `width` x `height` scales to so its longest edge is `edge`,
@@ -201,7 +210,7 @@ pub fn render_preview(
     settings: &DevelopSettings,
     clip: ClipWarnings,
 ) -> PreviewFrame {
-    let settings = &settings.effective();
+    let settings = &for_render(settings, source);
     let output = gpu::Output::Preview {
         clip_shadows: clip.shadows,
         clip_highlights: clip.highlights,
@@ -228,7 +237,7 @@ pub fn render_detail(
     region: (f32, f32, f32, f32),
     size: (u32, u32),
 ) -> RgbaImage {
-    let settings = &settings.effective();
+    let settings = &for_render(settings, source);
     let output = gpu::Output::Detail { region, size };
     if let Some(gpu::Rendered::Detail(bgra)) = gpu::render(source, settings, output) {
         return bgra;
@@ -380,7 +389,7 @@ pub use gpu::adapter_name as gpu_adapter_name;
 /// work like the camera's.
 pub fn prepare_preview(source: &DevelopSource, max_edge: u32) -> DevelopSource {
     if let Some(preview) = gpu::preview_source(source, max_edge) {
-        return preview;
+        return preview.with_origin(source.origin());
     }
     let (w, h) = (source.width(), source.height());
     if w <= max_edge && h <= max_edge && !source.is_raw() {
@@ -389,6 +398,7 @@ pub fn prepare_preview(source: &DevelopSource, max_edge: u32) -> DevelopSource {
     let image = source.cpu_image();
     let (nw, nh) = fit_within(w, h, max_edge.min(w.max(h)));
     DevelopSource::from_working(image.resize_exact(nw, nh, FilterType::Triangle))
+        .with_origin(source.origin())
 }
 
 /// Downscales `image` so its longest edge is at most `max_edge`, using a
@@ -456,7 +466,7 @@ mod tests {
             space: OutputSpace::DisplayP3,
             deep: false,
         };
-        match gpu::render(source, &settings.effective(), output)? {
+        match gpu::render(source, &for_render(settings, source), output)? {
             gpu::Rendered::Rgb(image) => Some(image),
             _ => None,
         }
@@ -467,7 +477,7 @@ mod tests {
     /// differ by a level or two, and a little more where a threshold
     /// (unsharp masking) or a hue boundary tips one way or the other.
     fn assert_parity(name: &str, source: &DevelopSource, settings: &DevelopSettings) {
-        let effective = settings.effective();
+        let effective = for_render(settings, source);
         let gpu = match working_rgb(source, settings) {
             Some(image) => image,
             None => panic!("{name}: GPU render failed"),
@@ -679,6 +689,68 @@ mod tests {
                 }),
             ),
             (
+                "combined masks",
+                with(|s| {
+                    use rustyedit_core::MaskCombine;
+                    // An oval plus a stripe, minus a brushed hole, only in
+                    // the shadows, at 80%; then a radial intersected with a
+                    // linear, and a hidden layer joined to it.
+                    s.gradients.push(Gradient {
+                        kind: GradientKind::Radial,
+                        start: (0.4, 0.5),
+                        radius: (0.2, 0.25),
+                        feather: 0.5,
+                        opacity: 80.0,
+                        adjust: LocalAdjust { exposure: 45.0, saturation: -30.0, ..Default::default() },
+                        ..Default::default()
+                    });
+                    s.gradients.push(Gradient {
+                        kind: GradientKind::Linear,
+                        start: (0.0, 0.1),
+                        end: (0.0, 0.3),
+                        combine: MaskCombine::Add,
+                        opacity: 70.0,
+                        ..Default::default()
+                    });
+                    let mut hole = Gradient {
+                        kind: GradientKind::Brush,
+                        feather: 0.4,
+                        combine: MaskCombine::Subtract,
+                        ..Default::default()
+                    };
+                    hole.add_dab(rustyedit_core::Dab { x: 0.4, y: 0.5, radius: 0.08, erase: false });
+                    s.gradients.push(hole);
+                    s.gradients.push(Gradient {
+                        kind: GradientKind::Range,
+                        luma_range: (0.0, 0.6),
+                        combine: MaskCombine::Intersect,
+                        ..Default::default()
+                    });
+                    s.gradients.push(Gradient {
+                        kind: GradientKind::Radial,
+                        start: (0.7, 0.4),
+                        radius: (0.3, 0.3),
+                        feather: 0.8,
+                        adjust: LocalAdjust { exposure: -50.0, contrast: 30.0, ..Default::default() },
+                        ..Default::default()
+                    });
+                    s.gradients.push(Gradient {
+                        kind: GradientKind::Linear,
+                        start: (0.9, 0.0),
+                        end: (0.5, 0.0),
+                        invert: true,
+                        combine: MaskCombine::Intersect,
+                        ..Default::default()
+                    });
+                    s.gradients.push(Gradient {
+                        kind: GradientKind::Range,
+                        hidden: true,
+                        combine: MaskCombine::Subtract,
+                        ..Default::default()
+                    });
+                }),
+            ),
+            (
                 "lens blur",
                 with(|s| {
                     s.lens_blur.amount = 70.0;
@@ -873,6 +945,65 @@ mod tests {
             assert_parity(name, &source, settings);
         }
         assert_parity("everything", &source, &everything);
+    }
+
+    #[test]
+    fn automatic_masks_render_alike_on_gpu_and_cpu() {
+        use rustyedit_core::{AutoMask, MaskRaster};
+        const PHOTO: u64 = 0xA5A5_0001;
+        // A soft-edged blob left of centre, smaller than the photo, as a
+        // model's answer is.
+        let raster = MaskRaster::new(
+            97,
+            73,
+            (0..73u32)
+                .flat_map(|y| {
+                    (0..97u32).map(move |x| {
+                        let d = ((x as f32 - 30.0).powi(2) + (y as f32 - 40.0).powi(2)).sqrt();
+                        ((1.0 - (d - 15.0) / 10.0).clamp(0.0, 1.0) * 255.0) as u8
+                    })
+                })
+                .collect(),
+        )
+        .unwrap();
+        auto_masks::insert(PHOTO, AutoMask::Subject, raster.clone());
+        auto_masks::insert(PHOTO, AutoMask::Sky, raster);
+        let source = card(517, 389).with_origin(PHOTO);
+        let layer = |kind, adjust| Gradient { kind, adjust, ..Default::default() };
+        let cases = [
+            ("subject", with(|s| {
+                s.gradients.push(layer(GradientKind::Subject, LocalAdjust { exposure: 60.0, ..Default::default() }));
+            })),
+            ("background blur", with(|s| {
+                s.gradients.push(layer(GradientKind::Background, LocalAdjust { blur: 70.0, saturation: -80.0, ..Default::default() }));
+            })),
+            ("turned sky", with(|s| {
+                s.rotation_degrees = 90.0;
+                s.flip_horizontal = true;
+                s.gradients.push(layer(GradientKind::Sky, LocalAdjust { temperature: -60.0, ..Default::default() }));
+            })),
+            ("lens blur on the subject", with(|s| {
+                s.gradients.push(Gradient { lens_focus: true, ..layer(GradientKind::Subject, LocalAdjust::default()) });
+                s.lens_blur.amount = 80.0;
+            })),
+        ];
+        for (name, settings) in &cases {
+            // The mask changes the picture: without it the layer does nothing.
+            let unknown = card(517, 389);
+            let with_mask = apply_cpu(&source, &for_render(settings, &source));
+            let without = apply_cpu(&unknown, &for_render(settings, &unknown));
+            let plain = apply_cpu(&unknown, &for_render(&with(|s| {
+                s.rotation_degrees = settings.rotation_degrees;
+                s.flip_horizontal = settings.flip_horizontal;
+            }), &unknown));
+            if *name != "lens blur on the subject" {
+                assert_eq!(without.as_raw(), plain.as_raw(), "{name}: no picture, no change");
+            }
+            assert_ne!(with_mask.as_raw(), without.as_raw(), "{name}: the mask did nothing");
+            if gpu_available() {
+                assert_parity(name, &source, settings);
+            }
+        }
     }
 
     /// `a` with every non-default field of `b` copied over.

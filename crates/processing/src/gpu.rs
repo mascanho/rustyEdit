@@ -156,7 +156,9 @@ const F_WIDE: u32 = 128;
 const F_NARROW: u32 = 256;
 
 /// Floats per gradient layer in the aux buffer.
-const GRADIENT_STRIDE: usize = 40 + 4 * MAX_DABS;
+/// A layer's floats: its shape and adjustments (40), its dabs, then how
+/// it joins the layer before it (`MaskCombine::code`).
+const GRADIENT_STRIDE: usize = 40 + 4 * MAX_DABS + 1;
 /// Entries per channel of the tone curve tables (the shader's
 /// `CURVE_STEPS`).
 const CURVE_STEPS: usize = 1024;
@@ -1324,6 +1326,26 @@ impl Planner {
         at
     }
 
+    /// Appends the picture of `layer`'s automatic mask, four pixels to a
+    /// float (the shader reads them back with `bitcast`). Returns its
+    /// offset, width and height; `None` for a drawn layer or one whose
+    /// picture hasn't been made.
+    fn auto_mask(&mut self, layer: &Gradient) -> Option<(u32, u32, u32)> {
+        let raster = crate::auto_masks::for_layer(layer)?;
+        let words: Vec<f32> = raster
+            .data
+            .chunks(4)
+            .map(|c| {
+                let mut b = [0u8; 4];
+                b[..c.len()].copy_from_slice(c);
+                f32::from_bits(u32::from_le_bytes(b))
+            })
+            .collect();
+        let at = self.aux(&words);
+        // Offsets travel as floats in the layer's table: exact below 2^24.
+        (at < 1 << 24).then_some((at, raster.width, raster.height))
+    }
+
     /// Chooses the output colour conversion into `space`.
     fn set_lut(&mut self, space: &OutputSpace) {
         self.lut = cms::lut(space).map(|lut| (self.aux(&lut.data), lut.size));
@@ -1972,7 +1994,8 @@ fn plan_lens_blur(plan: &mut Planner, s: &DevelopSettings) {
     params.lb_falloff = (lens.falloff / 100.0).clamp(0.0, 1.0);
     params.lb_shape = lens.shape.index();
     params.lb_invert = lens.invert as u32;
-    params.lb_focus = plan.aux(&gradient_floats(&focus));
+    let raster = plan.auto_mask(&focus);
+    params.lb_focus = plan.aux(&gradient_floats(&focus, raster));
     let table: Vec<f32> = crate::lens_blur::sample_table(lens.shape).concat();
     params.lb_table = plan.aux(&table);
     // The softened copy samples are drawn from, and the points of light
@@ -2048,14 +2071,19 @@ fn plan_finishing(plan: &mut Planner, s: &DevelopSettings) {
         params.flags |= F_DEHAZE;
     }
     if s.gradients.is_active() {
+        // Each group's layers, its first carrying the adjustments.
         let layers: Vec<Gradient> = s
             .gradients
-            .as_slice()
+            .rendered()
             .iter()
-            .filter(|g| g.is_visible())
             .map(|g| g.on_display(s))
             .collect();
-        let table: Vec<f32> = layers.iter().flat_map(gradient_floats).collect();
+        let rasters: Vec<_> = layers.iter().map(|g| plan.auto_mask(g)).collect();
+        let table: Vec<f32> = layers
+            .iter()
+            .zip(rasters)
+            .flat_map(|(g, raster)| gradient_floats(g, raster))
+            .collect();
         params.gradient_offset = plan.aux(&table);
         params.gradient_count = layers.len() as u32;
         params.flags |= F_LOCAL;
@@ -2300,7 +2328,8 @@ fn mixer_table(mixer: &rustyedit_core::ColorMixer) -> Vec<f32> {
 }
 
 /// A gradient layer as the shader reads it (`mask_at`, `local_adjust`).
-fn gradient_floats(g: &Gradient) -> [f32; GRADIENT_STRIDE] {
+/// `raster` is where [`Planner::auto_mask`] put an automatic mask's picture.
+fn gradient_floats(g: &Gradient, raster: Option<(u32, u32, u32)>) -> [f32; GRADIENT_STRIDE] {
     let mut out = [0.0; GRADIENT_STRIDE];
     let a = &g.adjust;
     out[0] = match g.kind {
@@ -2308,6 +2337,7 @@ fn gradient_floats(g: &Gradient) -> [f32; GRADIENT_STRIDE] {
         GradientKind::Radial => 1.0,
         GradientKind::Brush => 2.0,
         GradientKind::Range => 3.0,
+        GradientKind::Subject | GradientKind::Sky | GradientKind::Background => 4.0,
     };
     out[1..10].copy_from_slice(&[
         g.start.0,
@@ -2337,6 +2367,20 @@ fn gradient_floats(g: &Gradient) -> [f32; GRADIENT_STRIDE] {
         out[20] = 1.0;
         out[21..31].copy_from_slice(&grading.packed());
     }
+    // An automatic mask has no shape: its picture's place and size, the
+    // user's turns and flips, and whether it's the background ride where
+    // a gradient keeps its geometry. A width of 0 means no picture yet.
+    if g.kind.auto_mask().is_some() {
+        let (at, w, h) = raster.unwrap_or_default();
+        out[1..7].copy_from_slice(&[
+            at as f32,
+            w as f32,
+            h as f32,
+            g.turn as f32,
+            (g.kind == GradientKind::Background) as u8 as f32,
+            0.0,
+        ]);
+    }
     // Brightness and colour ranges, then the brush's dabs.
     out[31] = g.dab_count() as f32;
     out[32..40].copy_from_slice(&[
@@ -2357,6 +2401,7 @@ fn gradient_floats(g: &Gradient) -> [f32; GRADIENT_STRIDE] {
             dab.erase as u8 as f32,
         ]);
     }
+    out[GRADIENT_STRIDE - 1] = g.combine.code();
     out
 }
 

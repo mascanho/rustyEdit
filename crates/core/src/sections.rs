@@ -43,7 +43,7 @@ impl DevelopSection {
         match self {
             DevelopSection::Crop => "Crop & Straighten",
             DevelopSection::Retouch => "Retouch",
-            DevelopSection::Gradients => "Gradients",
+            DevelopSection::Gradients => "Masks",
             DevelopSection::Basic => "Basic",
             DevelopSection::ToneCurve => "Tone Curve",
             DevelopSection::Color => "Color",

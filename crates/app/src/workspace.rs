@@ -599,7 +599,8 @@ impl Workspace {
             filmstrip_collapsed: !settings.filmstrip.show_on_startup,
             filmstrip_mono: None,
             file_tree: FileTree::new(),
-            collapsed_sections: HashSet::new(),
+            // A mask's colour grading starts folded: it's rarely wanted.
+            collapsed_sections: HashSet::from(["masks-grading"]),
             catalog_dirty: false,
             catalog_save_scheduled: false,
             catalog_save_in_flight: false,
@@ -916,6 +917,16 @@ impl Workspace {
         }
         // Then an open context menu.
         if self.context_menu.take().is_some() || self.card_info.take().is_some() {
+            cx.notify();
+            return;
+        }
+        // Then a pending mask Add / Subtract / Intersect, or a mask's
+        // before view.
+        if self.mode == Mode::Develop
+            && (self.develop_ui.gradients.join.is_some() || self.develop_ui.gradients.compare)
+        {
+            self.develop_ui.gradients.join = None;
+            self.develop_ui.gradients.compare = false;
             cx.notify();
             return;
         }

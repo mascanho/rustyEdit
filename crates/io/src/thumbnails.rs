@@ -594,6 +594,11 @@ pub fn prefetch_loupes(cache: &ThumbnailCache, photos: Vec<(PathBuf, u8)>) {
 }
 
 /// What importing one photo produced.
+/// Where automatic masks are kept (`rustyedit_processing::auto_masks`).
+pub fn mask_cache_dir() -> PathBuf {
+    cache_base().join("masks")
+}
+
 fn cache_base() -> PathBuf {
     dirs::cache_dir()
         .unwrap_or_else(std::env::temp_dir)

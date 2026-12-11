@@ -107,6 +107,8 @@ impl From<GradientKind> for PhotoTool {
             GradientKind::Brush => PhotoTool::Brush,
             // Range layers are added from the panel, not painted on.
             GradientKind::Range => PhotoTool::Linear,
+            // Automatic masks are refined with the brush.
+            GradientKind::Subject | GradientKind::Sky | GradientKind::Background => PhotoTool::Brush,
         }
     }
 }
@@ -192,7 +194,12 @@ impl Workspace {
                 }
                 PhotoTool::RangePicker => ui.gradients.range_pick = ui.gradients.pending_pick.take(),
             }
-            self.collapsed_sections.remove(tool.section_key());
+            if tool.section_key() == "develop-gradients" {
+                // Mask tools work from the Masks panel.
+                self.develop_ui.masks_panel = true;
+            } else {
+                self.collapsed_sections.remove(tool.section_key());
+            }
         }
         cx.notify();
     }

@@ -906,6 +906,8 @@ pub struct DevelopPreferences {
     pub remove_tool: bool,
     /// The Lens Blur section in the editing panel.
     pub lens_blur_section: bool,
+    /// The colour "Show mask" paints a mask in.
+    pub mask_overlay: MaskOverlayColor,
 }
 
 impl Default for DevelopPreferences {
@@ -923,6 +925,54 @@ impl Default for DevelopPreferences {
             parametric_points: true,
             remove_tool: true,
             lens_blur_section: true,
+            mask_overlay: MaskOverlayColor::default(),
+        }
+    }
+}
+
+/// The colour a mask is shown in over the photo. Red suits most photos;
+/// on a red subject, or a green field, another stands out better.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum MaskOverlayColor {
+    #[default]
+    Red,
+    Green,
+    Blue,
+    Yellow,
+    Magenta,
+    White,
+}
+
+impl MaskOverlayColor {
+    pub const ALL: [MaskOverlayColor; 6] = [
+        MaskOverlayColor::Red,
+        MaskOverlayColor::Green,
+        MaskOverlayColor::Blue,
+        MaskOverlayColor::Yellow,
+        MaskOverlayColor::Magenta,
+        MaskOverlayColor::White,
+    ];
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            MaskOverlayColor::Red => "Red",
+            MaskOverlayColor::Green => "Green",
+            MaskOverlayColor::Blue => "Blue",
+            MaskOverlayColor::Yellow => "Yellow",
+            MaskOverlayColor::Magenta => "Magenta",
+            MaskOverlayColor::White => "White",
+        }
+    }
+
+    /// The colour as sRGB.
+    pub fn rgb(&self) -> [u8; 3] {
+        match self {
+            MaskOverlayColor::Red => [255, 40, 40],
+            MaskOverlayColor::Green => [40, 230, 70],
+            MaskOverlayColor::Blue => [50, 110, 255],
+            MaskOverlayColor::Yellow => [255, 220, 30],
+            MaskOverlayColor::Magenta => [240, 40, 220],
+            MaskOverlayColor::White => [255, 255, 255],
         }
     }
 }

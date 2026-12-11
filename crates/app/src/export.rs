@@ -2057,6 +2057,18 @@ fn output_space(options: &ExportOptions) -> rustyedit_processing::OutputSpace {
     }
 }
 
+/// Makes the automatic masks `asset`'s layers need, if they haven't been
+/// made on this computer (or its file changed), before `source` (the
+/// photo, just decoded) is rendered. A mask that can't be made leaves its
+/// layer without effect rather than stopping the export.
+pub(crate) fn make_auto_masks(source: &rustyedit_processing::DevelopSource, asset: &Asset) {
+    for kind in asset.develop.effective().gradients.auto_masks() {
+        if rustyedit_automask::is_available(kind) {
+            let _ = rustyedit_automask::make_from(source, kind);
+        }
+    }
+}
+
 fn render_to(
     asset: &Asset,
     options: &ExportOptions,
@@ -2064,6 +2076,7 @@ fn render_to(
     file: std::fs::File,
 ) -> anyhow::Result<u64> {
     let source = rustyedit_io::open_for_develop(&asset.path)?;
+    crate::export::make_auto_masks(&source, asset);
     let space = output_space(options);
     // Develop (from the RAW data for RAW files), resize, output sharpening
     // and colour conversion in one GPU pass (or the CPU fallback).

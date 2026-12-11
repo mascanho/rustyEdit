@@ -23,6 +23,8 @@
 
 mod adjustments;
 mod auto;
+mod auto_masks;
+mod masks_panel;
 mod camera;
 mod color_grading;
 mod color_mixer;
@@ -76,6 +78,9 @@ use crate::{library::panel_group_heading, workspace::Workspace};
 /// View state owned by the Develop module.
 pub(crate) struct DevelopUi {
     pub(crate) tools_collapsed: bool,
+    /// The editing panel shows the Masks panel (the mask tools, layers and
+    /// the selected one's settings) instead of the adjustments.
+    pub(crate) masks_panel: bool,
     pub(crate) tools_scroll: ScrollHandle,
     /// Zoom level and pan position of the photo.
     pub(crate) zoom: DevelopZoom,
@@ -131,6 +136,8 @@ pub(crate) struct DevelopUi {
     pub(crate) retouch: RetouchUi,
     /// Linear / Radial gradient tool state.
     pub(crate) gradients: GradientUi,
+    /// Automatic masks being found, and the sky model's download.
+    pub(crate) auto_mask: auto_masks::AutoMaskUi,
     /// The Crop tool is picked, and the drag in progress on its box.
     pub(crate) crop_tool: bool,
     pub(crate) crop_drag: Option<crop_tool::CropDrag>,
@@ -182,6 +189,8 @@ impl DevelopUi {
             mixer_prop: MixerProp::default(),
             retouch: RetouchUi::default(),
             gradients: GradientUi::default(),
+            masks_panel: false,
+            auto_mask: Default::default(),
             crop_tool: false,
             crop_drag: None,
             crop_align: false,
@@ -218,14 +227,19 @@ impl Workspace {
         // tools above the sliders in the one column.
         let mut panel_children = Vec::new();
         let stacked = tools_side == Some(panel_side);
-        if stacked {
+        let masks = self.develop_ui.masks_panel;
+        if masks {
+            panel_children.extend(self.masks_panel_sections(cx));
+        } else if stacked {
             panel_children.push(panel_group_heading(&self.theme, "Tools"));
             panel_children.extend(self.develop_snapshot_history_sections(cx));
             panel_children.push(panel_group_heading(&self.theme, "Library"));
             panel_children.extend(self.develop_tools_sections(cx));
             panel_children.push(panel_group_heading(&self.theme, "Edit"));
         }
-        panel_children.extend(self.develop_edit_sections(cx));
+        if !masks {
+            panel_children.extend(self.develop_edit_sections(cx));
+        }
 
         let panel = rustyedit_ui::side_panel(
             "develop-side-panel",

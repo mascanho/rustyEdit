@@ -254,6 +254,7 @@ pub(crate) fn apply(image: &mut RgbImage, s: &DevelopSettings) {
         return;
     }
     let focus = focus_layer(s);
+    let raster = crate::auto_masks::for_layer(&focus);
     let (wf, hf) = (w as f32, h as f32);
     let colours: Vec<[f32; 3]> = image
         .pixels()
@@ -262,7 +263,7 @@ pub(crate) fn apply(image: &mut RgbImage, s: &DevelopSettings) {
     let coc: Vec<f32> = (0..(w * h) as usize)
         .map(|i| {
             let (x, y) = ((i as u32 % w) as f32 + 0.5, (i as u32 / w) as f32 + 0.5);
-            let mut m = focus.mask_at(x, y, wf, hf);
+            let mut m = focus.mask_with(raster.as_deref(), x, y, wf, hf);
             if m > 0.001 {
                 m *= focus.range_at(colours[i]);
             }

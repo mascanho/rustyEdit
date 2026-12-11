@@ -53,6 +53,12 @@ struct Seen {
 }
 
 impl EditedThumbs {
+    /// Forgets photo `id`'s renders, so they're made again (its automatic
+    /// mask just arrived; the settings didn't change).
+    pub(crate) fn forget(&mut self, id: u64) {
+        self.versions.get_mut().retain(|(photo, _), _| *photo != id);
+    }
+
     /// A number that stands for `settings` (and `frame`) of photo `id`: the
     /// same while they stay the same, a new one once they change. Drawing
     /// asks this for every card on screen every frame, so it compares the
@@ -93,6 +99,8 @@ struct Job {
     id: u64,
     stamp: u64,
     thumbnail: PathBuf,
+    /// The photo's key, for its automatic masks.
+    photo: u64,
     settings: DevelopSettings,
     /// Draw this frame around the render.
     frame: Option<FrameSettings>,
@@ -232,6 +240,7 @@ impl Workspace {
                     id: asset.id,
                     stamp: s,
                     thumbnail: thumbnail.clone(),
+                    photo: rustyedit_processing::auto_masks::photo_key(&asset.path),
                     settings,
                     frame,
                 });
@@ -275,7 +284,8 @@ impl Workspace {
         let render = cx.background_executor().spawn(async move {
             let image = image::open(&job.thumbnail).ok()?;
             // Cached thumbnails are sRGB JPEGs.
-            let source = rustyedit_processing::DevelopSource::from_image(&image, None);
+            let source = rustyedit_processing::DevelopSource::from_image(&image, None)
+                .with_origin(job.photo);
             let mut rendered = rustyedit_processing::apply(&source, &job.settings);
             if let Some(frame) = &job.frame {
                 rendered = rustyedit_processing::frame_rgb8(&rendered, frame);
@@ -338,6 +348,7 @@ mod tests {
             id,
             stamp,
             thumbnail: PathBuf::new(),
+            photo: 0,
             settings: DevelopSettings::default(),
             frame: None,
         }

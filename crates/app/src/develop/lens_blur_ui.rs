@@ -279,13 +279,16 @@ impl Workspace {
             Some(GradientKind::Radial) => Some(PhotoTool::Radial),
             _ => None,
         };
+        // The focus is edited from the Lens Blur section, so the panel
+        // stays where it is rather than switching to Masks.
+        let masks_panel = self.develop_ui.masks_panel;
         if let Some(tool) = tool.filter(|t| self.active_photo_tool() != Some(*t)) {
             self.toggle_photo_tool(tool, cx);
         }
+        self.develop_ui.masks_panel = masks_panel;
         let ui = &mut self.develop_ui.gradients;
         ui.selected = Some(ix);
         ui.show_mask = show;
-        self.collapsed_sections.remove("develop-gradients");
         self.refresh_live_preview(cx);
         cx.notify();
     }

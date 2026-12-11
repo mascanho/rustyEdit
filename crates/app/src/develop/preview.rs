@@ -17,6 +17,16 @@ use rustyedit_processing::ClipWarnings;
 
 use crate::workspace::Workspace;
 
+/// How masks show on the preview: the layer whose group is painted over
+/// it, in which colour, and the group turned off to compare the photo
+/// without it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct MaskView {
+    pub(crate) overlay: Option<usize>,
+    pub(crate) colour: [u8; 3],
+    pub(crate) without: Option<usize>,
+}
+
 /// The current preview frame plus the bookkeeping that coalesces renders.
 #[derive(Default)]
 pub(crate) struct LivePreview {
@@ -31,8 +41,8 @@ pub(crate) struct LivePreview {
     before_key: Option<(u64, DevelopSettings)>,
     /// The frame the current image has drawn around it (none if unframed).
     shown_frame: FrameSettings,
-    /// The mask layer painted over it in red, if any.
-    shown_mask: Option<usize>,
+    /// The mask painted over it and the layer turned off to compare, if any.
+    shown_mask: MaskView,
     /// It shows the whole canvas, for the Crop tool.
     shown_crop_full: bool,
     /// A render is running on the background executor.
@@ -82,7 +92,7 @@ impl LivePreview {
         self.shown_crop_full
     }
 
-    fn show(&mut self, image: Arc<RenderImage>, frame: FrameSettings, mask: Option<usize>, crop_full: bool) {
+    fn show(&mut self, image: Arc<RenderImage>, frame: FrameSettings, mask: MaskView, crop_full: bool) {
         if let Some(old) = self.image.replace(image) {
             self.retire(old);
         }
@@ -106,7 +116,7 @@ impl LivePreview {
             self.retire(old);
         }
         self.shown_frame = FrameSettings::default();
-        self.shown_mask = None;
+        self.shown_mask = MaskView::default();
         self.shown_crop_full = false;
     }
 
@@ -158,18 +168,28 @@ impl Workspace {
         }
     }
 
-    /// The mask layer to paint over the preview: the selected one, while
-    /// "Show mask" is on.
-    pub(crate) fn mask_in_view(&self) -> Option<usize> {
+    /// The mask layer to paint over the preview (the selected one, while
+    /// "Show mask" is on) and the group left out to compare without it
+    /// (the selected one's, while its Before is held).
+    pub(crate) fn mask_in_view(&self) -> MaskView {
         use crate::workspace::Mode;
-        let asset = self.catalog.selected_asset()?;
+        let colour = self.settings.develop.mask_overlay.rgb();
+        let Some(asset) = self.catalog.selected_asset() else {
+            return MaskView { colour, ..Default::default() };
+        };
         let ui = &self.develop_ui.gradients;
-        let layer = ui.selected.filter(|_| ui.show_mask)?;
-        (self.mode == Mode::Develop
-            && layer < asset.develop.gradients.len()
-            && self.develop_ui.zoom.scale.is_none()
-            && self.preview_override.is_none())
-        .then_some(layer)
+        let list = &asset.develop.gradients;
+        let live = self.mode == Mode::Develop && self.preview_override.is_none();
+        let selected = ui.selected.filter(|ix| live && *ix < list.len());
+        MaskView {
+            overlay: selected
+                .filter(|_| ui.show_mask && self.develop_ui.zoom.scale.is_none()),
+            colour,
+            // Only while the Masks panel shows the compare button.
+            without: selected
+                .filter(|_| ui.compare && self.develop_ui.masks_panel)
+                .map(|ix| list.group_base(ix)),
+        }
     }
 
     /// Re-renders the preview when the frame that ought to be around it
@@ -257,6 +277,15 @@ impl Workspace {
         // is rendered once, not on every slider step.
         let frame = self.frame_in_view();
         let mask = self.mask_in_view();
+        // Comparing one mask: the photo without that group's adjustments
+        // (the overlay, drawn from the real settings, still shows it).
+        let mut settings = settings;
+        let shown = settings;
+        if let Some(base) = mask.without {
+            if let Some(g) = settings.gradients.get_mut(base) {
+                g.hidden = true;
+            }
+        }
         let oriented = (asset.width.max(1) as f32, asset.height.max(1) as f32);
         // Distortion correction reshapes the photo (it scales the edges),
         // so the before keeps it like the crop: otherwise Before looks
@@ -287,8 +316,15 @@ impl Workspace {
             if let Some(proof) = &proof {
                 rustyedit_processing::apply_proof(&mut frame.bgra, proof);
             }
-            if let Some(layer) = mask {
-                rustyedit_processing::overlay_mask(&mut frame.bgra, &settings, layer, oriented);
+            if let Some(layer) = mask.overlay {
+                rustyedit_processing::overlay_mask(
+                    &mut frame.bgra,
+                    &shown,
+                    layer,
+                    oriented,
+                    source.origin(),
+                    mask.colour,
+                );
             }
             if framing.is_active() {
                 frame.bgra = rustyedit_processing::frame_bgra(&frame.bgra, &framing);

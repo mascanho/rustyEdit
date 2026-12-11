@@ -2,6 +2,9 @@
 //! along a line (a graduated filter, e.g. to darken a sky) or out from an
 //! ellipse (a radial filter, e.g. to lift a face).
 //!
+//! Three kinds are found by a model: the **subject**, the **sky**, and the
+//! **background** (everything but the subject); see `auto_mask`.
+//!
 //! Two more kinds work on the picture itself: a **brush**, painted on in
 //! dabs, and a **range** mask that selects by brightness and colour. Any
 //! layer can also be refined by brightness and colour ranges, so e.g. a
@@ -14,7 +17,12 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{grading::ColorGrading, retouch::to_display, DevelopSettings};
+use crate::{
+    auto_mask::{pack_turn, unturn, AutoMask, MaskRaster},
+    grading::ColorGrading,
+    retouch::to_display,
+    DevelopSettings,
+};
 
 /// How soft the edge of a stroke painted on a linear or radial gradient is.
 pub const STROKE_FEATHER: f32 = 0.5;
@@ -103,6 +111,12 @@ pub enum GradientKind {
     /// Everywhere, narrowed down by the layer's brightness and colour
     /// ranges.
     Range,
+    /// Found by a model: the photo's main subject...
+    Subject,
+    /// ...its sky...
+    Sky,
+    /// ...or everything but the subject.
+    Background,
 }
 
 impl GradientKind {
@@ -112,6 +126,73 @@ impl GradientKind {
             GradientKind::Radial => "Radial",
             GradientKind::Brush => "Brush",
             GradientKind::Range => "Range",
+            GradientKind::Subject => "Subject",
+            GradientKind::Sky => "Sky",
+            GradientKind::Background => "Background",
+        }
+    }
+
+    /// The model-made mask this kind is drawn from, if any.
+    pub fn auto_mask(&self) -> Option<AutoMask> {
+        match self {
+            GradientKind::Subject | GradientKind::Background => Some(AutoMask::Subject),
+            GradientKind::Sky => Some(AutoMask::Sky),
+            _ => None,
+        }
+    }
+}
+
+/// How a layer's mask joins the layer before it. A layer that isn't
+/// [`MaskCombine::New`] has no adjustments of its own: it reshapes the
+/// mask of the layer it joins (and of any others already joined to it),
+/// whose adjustments then apply to the combined mask.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum MaskCombine {
+    /// Its own layer, with its own adjustments.
+    #[default]
+    New,
+    /// Adds its area to the mask above it (a union).
+    Add,
+    /// Takes its area away from the mask above it.
+    Subtract,
+    /// Keeps only where both masks are (an intersection).
+    Intersect,
+}
+
+impl MaskCombine {
+    pub const ALL: [MaskCombine; 4] = [
+        MaskCombine::New,
+        MaskCombine::Add,
+        MaskCombine::Subtract,
+        MaskCombine::Intersect,
+    ];
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            MaskCombine::New => "New",
+            MaskCombine::Add => "Add",
+            MaskCombine::Subtract => "Subtract",
+            MaskCombine::Intersect => "Intersect",
+        }
+    }
+
+    /// The code the GPU reads it as.
+    pub fn code(&self) -> f32 {
+        match self {
+            MaskCombine::New => 0.0,
+            MaskCombine::Add => 1.0,
+            MaskCombine::Subtract => 2.0,
+            MaskCombine::Intersect => 3.0,
+        }
+    }
+
+    /// Mask `base` (0..=1) with `other` joined to it this way.
+    pub fn apply(&self, base: f32, other: f32) -> f32 {
+        match self {
+            MaskCombine::New => other,
+            MaskCombine::Add => base + other - base * other,
+            MaskCombine::Subtract => base * (1.0 - other),
+            MaskCombine::Intersect => base * other,
         }
     }
 }
@@ -288,6 +369,16 @@ pub struct Gradient {
     pub hue_feather: f32,
     /// This layer's mask is where Lens Blur keeps the photo in focus.
     pub lens_focus: bool,
+    /// How its mask joins the layer before it; see [`MaskCombine`].
+    pub combine: MaskCombine,
+    /// For a render only, never saved: the key of the photo being
+    /// rendered, to find an automatic mask's picture by
+    /// ([`Gradients::bind_photo`])...
+    #[serde(skip)]
+    pub photo: u64,
+    /// ...and the user's turns and flips, set by [`Gradient::on_display`].
+    #[serde(skip)]
+    pub turn: u8,
 }
 
 impl Default for Gradient {
@@ -312,6 +403,9 @@ impl Default for Gradient {
             hue_width: 30.0,
             hue_feather: 0.5,
             lens_focus: false,
+            combine: MaskCombine::New,
+            photo: 0,
+            turn: 0,
         }
     }
 }
@@ -323,6 +417,7 @@ impl Gradient {
     pub fn on_display(&self, settings: &DevelopSettings) -> Gradient {
         let quarters = ((settings.rotation_degrees / 90.0).round() as i32).rem_euclid(4);
         Gradient {
+            turn: pack_turn(quarters as u8, settings.flip_horizontal, settings.flip_vertical),
             start: to_display(self.start, settings),
             end: to_display(self.end, settings),
             radius: if quarters % 2 == 1 {
@@ -433,8 +528,41 @@ impl Gradient {
     }
 
     /// Mask strength (0..=1) at pixel (`x`, `y`) of a `width` × `height`
-    /// image. `self` must already be [`Gradient::on_display`].
+    /// image. `self` must already be [`Gradient::on_display`]. Automatic
+    /// masks need their picture: see [`Gradient::mask_with`].
     pub fn mask_at(&self, x: f32, y: f32, width: f32, height: f32) -> f32 {
+        self.mask_with(None, x, y, width, height)
+    }
+
+    /// [`Gradient::mask_at`], with `raster` the picture of an automatic
+    /// mask. Without one an automatic layer selects nothing.
+    pub fn mask_with(
+        &self,
+        raster: Option<&MaskRaster>,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+    ) -> f32 {
+        self.shape_with(raster, x, y, width, height) * self.strength()
+    }
+
+    /// How much of the layer applies: its opacity as 0..=1.
+    pub fn strength(&self) -> f32 {
+        (self.opacity / 100.0).clamp(0.0, 1.0)
+    }
+
+    /// [`Gradient::mask_with`] before the layer's opacity: its shape,
+    /// strokes and invert. A group's opacity applies once its masks are
+    /// combined (see [`Gradients::rendered`]).
+    pub fn shape_with(
+        &self,
+        raster: Option<&MaskRaster>,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+    ) -> f32 {
         let strength = match self.kind {
             GradientKind::Linear => {
                 let (ax, ay) = (self.start.0 * width, self.start.1 * height);
@@ -466,16 +594,29 @@ impl Gradient {
             }
             GradientKind::Brush => 0.0,
             GradientKind::Range => 1.0,
+            GradientKind::Subject | GradientKind::Sky | GradientKind::Background => {
+                match raster {
+                    Some(raster) => {
+                        let (u, v) = unturn(self.turn, x / width, y / height);
+                        let found = raster.sample(u, v);
+                        if self.kind == GradientKind::Background {
+                            1.0 - found
+                        } else {
+                            found
+                        }
+                    }
+                    None => 0.0,
+                }
+            }
         };
         // Painted strokes add to a gradient's shape (or erase from it); a
         // brush layer is only strokes.
         let strength = self.paint_over(strength, x, y, width, height);
-        let strength = if self.invert {
+        if self.invert {
             1.0 - strength
         } else {
             strength
-        };
-        strength * (self.opacity / 100.0).clamp(0.0, 1.0)
+        }
     }
 
     /// `strength` with the layer's strokes painted over it. The strokes of
@@ -519,6 +660,40 @@ impl Gradient {
 
 fn smoothstep(t: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
+}
+
+/// Walks `layers` (from [`Gradients::rendered`]) a group at a time,
+/// threading `state` (the pixel, say) through.
+/// `shape(state, i)` is layer `i`'s mask before its opacity (its shape, strokes
+/// and invert, narrowed by its ranges); the group's layers are combined,
+/// each joined one at its own opacity, and `apply(state, base, strength)` gets
+/// the group's first layer and the combined mask times that layer's
+/// opacity, which is the group's. The renderers and the mask overlay
+/// share this, so they agree.
+pub fn for_each_group<S>(
+    layers: &[Gradient],
+    state: &mut S,
+    mut shape: impl FnMut(&S, usize) -> f32,
+    mut apply: impl FnMut(&mut S, usize, f32),
+) {
+    let mut i = 0;
+    while i < layers.len() {
+        let base = i;
+        // The first layer's shape, before its opacity (which is the
+        // whole group's).
+        let mut m = shape(state, base);
+        i += 1;
+        while i < layers.len() && layers[i].combine != MaskCombine::New {
+            let combine = layers[i].combine;
+            // Subtracting or intersecting with nothing stays nothing.
+            if combine == MaskCombine::Add || m > 0.0 {
+                let other = shape(state, i) * layers[i].strength();
+                m = combine.apply(m, other);
+            }
+            i += 1;
+        }
+        apply(state, base, (m * layers[base].strength()).clamp(0.0, 1.0));
+    }
 }
 
 /// A photo's gradients, oldest first.
@@ -566,6 +741,34 @@ impl Gradients {
         Some(len)
     }
 
+    /// Puts a gradient at `index` (at most the end), moving the later ones
+    /// along. Returns `index`, or `None` when full.
+    pub fn insert(&mut self, index: usize, gradient: Gradient) -> Option<usize> {
+        let len = self.len();
+        if len >= MAX_GRADIENTS {
+            return None;
+        }
+        let index = index.min(len);
+        self.items.copy_within(index..len, index + 1);
+        self.items[index] = gradient;
+        self.len += 1;
+        Some(index)
+    }
+
+    /// Adds `layer` to the group layer `to` belongs to, at its end, joined
+    /// as `combine`. A joined layer has no adjustments of its own. Returns
+    /// its index, or `None` when full.
+    pub fn join(&mut self, to: usize, combine: MaskCombine, layer: Gradient) -> Option<usize> {
+        if to >= self.len() || combine == MaskCombine::New {
+            return self.push(layer);
+        }
+        let end = self.group_range(self.group_base(to)).end;
+        self.insert(
+            end,
+            Gradient { combine, adjust: LocalAdjust::default(), lens_focus: false, ..layer },
+        )
+    }
+
     pub fn remove(&mut self, index: usize) {
         let len = self.len();
         if index >= len {
@@ -582,14 +785,84 @@ impl Gradients {
 
     /// Whether any gradient actually changes something.
     pub fn is_active(&self) -> bool {
-        self.as_slice().iter().any(Gradient::is_visible)
+        !self.rendered().is_empty()
+    }
+
+    /// How layer `index` joins the one before it. The first layer always
+    /// starts its own group, whatever it says.
+    pub fn combine_of(&self, index: usize) -> MaskCombine {
+        match self.as_slice().get(index) {
+            Some(g) if index > 0 => g.combine,
+            _ => MaskCombine::New,
+        }
+    }
+
+    /// The first layer of the group `index` belongs to: the one whose
+    /// adjustments its mask carries.
+    pub fn group_base(&self, index: usize) -> usize {
+        let mut base = index.min(self.len().saturating_sub(1));
+        while base > 0 && self.combine_of(base) != MaskCombine::New {
+            base -= 1;
+        }
+        base
+    }
+
+    /// The layers of the group starting at `base`, `base` included.
+    pub fn group_range(&self, base: usize) -> std::ops::Range<usize> {
+        let mut end = base + 1;
+        while end < self.len() && self.combine_of(end) != MaskCombine::New {
+            end += 1;
+        }
+        base..end
+    }
+
+    /// The layers a render draws, in order: each group whose first layer
+    /// changes something, followed by the shown layers joined to it. The
+    /// first layer of each group is marked [`MaskCombine::New`]; joined
+    /// layers have their (unused) adjustments cleared, so only the
+    /// group's own count. Walk them with [`for_each_group`].
+    pub fn rendered(&self) -> Vec<Gradient> {
+        let mut out = Vec::new();
+        let mut base = 0;
+        while base < self.len() {
+            let group = self.group_range(base);
+            let first = &self.as_slice()[base];
+            if first.is_visible() {
+                out.push(Gradient { combine: MaskCombine::New, ..*first });
+                for g in &self.as_slice()[group.start + 1..group.end] {
+                    if !g.hidden {
+                        out.push(Gradient { adjust: LocalAdjust::default(), lens_focus: false, ..*g });
+                    }
+                }
+            }
+            base = group.end;
+        }
+        out
+    }
+
+    /// Marks every layer with `photo`, the key of the photo being rendered,
+    /// so automatic masks can find their picture.
+    pub fn bind_photo(&mut self, photo: u64) {
+        let len = self.len();
+        for g in &mut self.items[..len] {
+            g.photo = photo;
+        }
+    }
+
+    /// The automatic masks the visible layers need.
+    pub fn auto_masks(&self) -> Vec<AutoMask> {
+        let mut out = Vec::new();
+        for kind in self.as_slice().iter().filter(|g| !g.hidden).filter_map(|g| g.kind.auto_mask()) {
+            if !out.contains(&kind) {
+                out.push(kind);
+            }
+        }
+        out
     }
 
     /// Whether any visible layer blurs.
     pub fn any_blur(&self) -> bool {
-        self.as_slice()
-            .iter()
-            .any(|g| g.is_visible() && g.adjust.blur != 0.0)
+        self.rendered().iter().any(|g| g.adjust.blur != 0.0)
     }
 
     /// Moves a layer one place later (`1`, towards the front) or earlier
@@ -601,6 +874,61 @@ impl Gradients {
         }
         self.items.swap(index, target as usize);
         Some(target as usize)
+    }
+
+    /// Removes the group starting at `base`: the layer and everything
+    /// joined to it.
+    pub fn remove_group(&mut self, base: usize) {
+        let group = self.group_range(base);
+        for _ in group.clone() {
+            self.remove(group.start);
+        }
+    }
+
+    /// Moves the group starting at `base` past the next group (`1`) or
+    /// before the previous one (`-1`), keeping its joined layers with it.
+    /// Returns its new first index.
+    pub fn move_group(&mut self, base: usize, delta: i32) -> Option<usize> {
+        if base >= self.len() {
+            return None;
+        }
+        let group = self.group_range(base);
+        let len = self.len();
+        let (a, b) = if delta > 0 {
+            if group.end >= len {
+                return None;
+            }
+            (group.clone(), self.group_range(group.end))
+        } else {
+            if base == 0 {
+                return None;
+            }
+            (self.group_range(self.group_base(base - 1)), group.clone())
+        };
+        // Swap the two neighbouring runs.
+        let mut run: Vec<Gradient> = self.items[b.clone()].to_vec();
+        run.extend_from_slice(&self.items[a.clone()]);
+        self.items[a.start..b.end].copy_from_slice(&run);
+        Some(if delta > 0 { a.start + b.len() } else { a.start })
+    }
+
+    /// Copies the group starting at `base` to just after it. Returns the
+    /// copy's first index, or `None` when there isn't room.
+    pub fn duplicate_group(&mut self, base: usize) -> Option<usize> {
+        let group = self.group_range(base);
+        let len = self.len();
+        if base >= len || len + group.len() > MAX_GRADIENTS {
+            return None;
+        }
+        let run: Vec<Gradient> = self.items[group.clone()].to_vec();
+        self.items.copy_within(group.end..len, group.end + run.len());
+        self.items[group.end..group.end + run.len()].copy_from_slice(&run);
+        // Only one layer is Lens Blur's focus.
+        for g in &mut self.items[group.end..group.end + run.len()] {
+            g.lens_focus = false;
+        }
+        self.len += run.len() as u8;
+        Some(group.end)
     }
 
     /// Copies a layer to just in front of itself. Returns the copy's index,
@@ -619,6 +947,110 @@ impl Gradients {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn layer(kind: GradientKind, combine: MaskCombine, exposure: f32) -> Gradient {
+        Gradient {
+            kind,
+            combine,
+            adjust: LocalAdjust { exposure, ..Default::default() },
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn combine_modes_reshape_the_mask_they_join() {
+        assert_eq!(MaskCombine::Add.apply(0.5, 0.5), 0.75);
+        assert_eq!(MaskCombine::Subtract.apply(1.0, 0.25), 0.75);
+        assert_eq!(MaskCombine::Intersect.apply(0.5, 0.5), 0.25);
+        // Range (everywhere) minus a range: groups of two, then one.
+        let mut list = Gradients::default();
+        list.push(layer(GradientKind::Range, MaskCombine::New, 20.0));
+        list.push(Gradient { opacity: 50.0, ..layer(GradientKind::Range, MaskCombine::Subtract, 0.0) });
+        list.push(Gradient { opacity: 40.0, ..layer(GradientKind::Range, MaskCombine::New, 10.0) });
+        let shown = list.rendered();
+        assert_eq!(shown.len(), 3);
+        let mut seen = Vec::new();
+        for_each_group(&shown, &mut seen, |_, i| shown[i].shape_with(None, 1.0, 1.0, 10.0, 10.0), |seen, b, m| seen.push((b, m)));
+        assert_eq!(seen, vec![(0, 0.5), (2, 0.4)]);
+    }
+
+    #[test]
+    fn joined_layers_follow_their_group() {
+        let mut list = Gradients::default();
+        list.push(layer(GradientKind::Radial, MaskCombine::New, 10.0));
+        list.push(layer(GradientKind::Brush, MaskCombine::Add, 99.0));
+        list.push(layer(GradientKind::Linear, MaskCombine::New, 30.0));
+        assert_eq!(list.group_base(1), 0);
+        assert_eq!(list.group_range(0), 0..2);
+        // A joined layer's own adjustments don't count.
+        assert_eq!(list.rendered()[1].adjust, LocalAdjust::default());
+        // A hidden first layer hides its group.
+        list.get_mut(0).unwrap().hidden = true;
+        assert_eq!(list.rendered().len(), 1);
+        list.get_mut(0).unwrap().hidden = false;
+        // Moving the group keeps it together.
+        assert_eq!(list.move_group(0, 1), Some(1));
+        let kinds: Vec<_> = list.as_slice().iter().map(|g| g.kind).collect();
+        assert_eq!(kinds, [GradientKind::Linear, GradientKind::Radial, GradientKind::Brush]);
+        assert_eq!(list.move_group(1, -1), Some(0));
+        assert_eq!(list.as_slice()[2].kind, GradientKind::Linear);
+        // Duplicating copies the whole group after it.
+        assert_eq!(list.duplicate_group(0), Some(2));
+        let kinds: Vec<_> = list.as_slice().iter().map(|g| g.kind).collect();
+        assert_eq!(
+            kinds,
+            [GradientKind::Radial, GradientKind::Brush, GradientKind::Radial, GradientKind::Brush, GradientKind::Linear]
+        );
+        list.remove_group(2);
+        assert_eq!(list.len(), 3);
+        // Joining lands at the end of the group, without adjustments.
+        assert_eq!(list.join(0, MaskCombine::Intersect, layer(GradientKind::Sky, MaskCombine::New, 50.0)), Some(2));
+        assert_eq!(list.as_slice()[2].combine, MaskCombine::Intersect);
+        assert!(list.as_slice()[2].adjust.is_neutral());
+        assert_eq!(list.as_slice()[3].kind, GradientKind::Linear);
+        list.remove(2);
+        // A first layer that says it joins still starts a group.
+        list.get_mut(0).unwrap().combine = MaskCombine::Subtract;
+        assert_eq!(list.combine_of(0), MaskCombine::New);
+        assert_eq!(list.rendered()[0].combine, MaskCombine::New);
+    }
+
+    #[test]
+    fn automatic_masks_follow_their_picture_through_turns() {
+        // Left half selected on the photo as decoded.
+        let raster = MaskRaster::new(2, 1, vec![255, 0]).unwrap();
+        let subject = Gradient { kind: GradientKind::Subject, ..Default::default() };
+        assert_eq!(subject.mask_at(10.0, 10.0, 100.0, 100.0), 0.0);
+        assert_eq!(subject.mask_with(Some(&raster), 10.0, 50.0, 100.0, 100.0), 1.0);
+        assert_eq!(subject.mask_with(Some(&raster), 90.0, 50.0, 100.0, 100.0), 0.0);
+        let background = Gradient { kind: GradientKind::Background, ..subject };
+        assert_eq!(background.mask_with(Some(&raster), 90.0, 50.0, 100.0, 100.0), 1.0);
+        // Turned a quarter clockwise, the photo's left is now its top.
+        let turned = DevelopSettings { rotation_degrees: 90.0, ..Default::default() };
+        let shown = subject.on_display(&turned);
+        assert_eq!(shown.mask_with(Some(&raster), 50.0, 10.0, 100.0, 100.0), 1.0);
+        assert_eq!(shown.mask_with(Some(&raster), 50.0, 90.0, 100.0, 100.0), 0.0);
+        // A stroke still adds to it, and the layer can be inverted.
+        let mut painted = subject;
+        painted.add_dab(Dab { x: 0.9, y: 0.5, radius: 0.05, erase: false });
+        assert_eq!(painted.mask_with(Some(&raster), 90.0, 50.0, 100.0, 100.0), 1.0);
+        let inverted = Gradient { invert: true, ..subject };
+        assert_eq!(inverted.mask_with(Some(&raster), 10.0, 50.0, 100.0, 100.0), 0.0);
+    }
+
+    #[test]
+    fn layers_list_the_automatic_masks_they_need_once() {
+        let mut gradients = Gradients::default();
+        for kind in [GradientKind::Background, GradientKind::Radial, GradientKind::Subject, GradientKind::Sky] {
+            gradients.push(Gradient { kind, ..Default::default() });
+        }
+        assert_eq!(gradients.auto_masks(), vec![AutoMask::Subject, AutoMask::Sky]);
+        gradients.bind_photo(7);
+        assert!(gradients.as_slice().iter().all(|g| g.photo == 7));
+        // Never saved.
+        let json = serde_json::to_string(&gradients).unwrap();
+        assert!(!json.contains("\"photo\"") && !json.contains("\"turn\""));
+    }
 
     #[test]
     fn linear_mask_fades_from_start_to_end() {
