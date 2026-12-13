@@ -12,6 +12,7 @@ mod context_menu;
 mod cull;
 mod cull_bar;
 mod develop;
+mod app_icon;
 mod display_profile;
 mod duplicates;
 mod edit_clipboard;
@@ -252,6 +253,7 @@ fn main() {
     rustyedit_core::set_utc_offset(rustyedit_io::local_utc_offset());
     rustyedit_processing::auto_masks::set_cache_dir(rustyedit_io::mask_cache_dir());
     Application::new().run(|cx: &mut App| {
+        app_icon::install();
         apply_key_bindings(cx);
 
         cx.on_action(|_: &Quit, cx| quit_prompt::request_quit(cx));
@@ -339,6 +341,9 @@ fn main() {
                     traffic_light_position: Some(point(px(12.0), px(12.0))),
                 }),
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
+                // Linux desktops match this (Wayland's app id, X11's
+                // WM_CLASS) to `rustyedit.desktop` for the window's icon.
+                app_id: Some("rustyedit".into()),
                 ..Default::default()
             },
             |window, cx| {

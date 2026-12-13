@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=RustyEdit
+GenericName=Photo Editor
+Comment=Organise and edit your photos, RAW files included
+Exec=rustyedit %F
+Icon=rustyedit
+Terminal=false
+Categories=Graphics;Photography;RasterGraphics;
+MimeType=image/jpeg;image/png;image/tiff;image/x-adobe-dng;image/x-canon-cr2;image/x-canon-cr3;image/x-nikon-nef;image/x-sony-arw;image/x-fuji-raf;image/x-olympus-orf;image/x-panasonic-rw2;
+StartupWMClass=rustyedit

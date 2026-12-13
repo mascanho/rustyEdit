@@ -5482,6 +5482,7 @@ name = "rustyedit"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "embed-resource",
  "gpui",
  "image",
  "objc2",

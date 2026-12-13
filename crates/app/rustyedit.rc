@@ -1,0 +1,4 @@
+// Windows resources for rustyedit.exe, compiled in by build.rs.
+// GPUI gives every window the icon with ID 1, and Explorer and the
+// taskbar show the first icon in the file, so it must stay ID 1.
+1 ICON "../../assets/icon.ico"
