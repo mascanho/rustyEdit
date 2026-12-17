@@ -1,20 +1,17 @@
 //! The Masks panel: what the editing panel shows while the rail's Masks
-//! tab is picked. It gathers everything about local adjustments in one
-//! place, so the adjustments panel stays uncluttered:
-//!
-//! - **New mask**: the tools that make one (by hand or found by a model).
-//! - **Layers**: the masks, each with the parts joined to it.
-//! - the selected mask: how it shows (the overlay and its colour, and a
-//!   before / after of just this mask), how it combines with the others,
-//!   its shape, its adjustments and its colour grading.
+//! tab is picked. The masks themselves (the tools that make them, the
+//! layers, the overlay) are in the Masks sub-panel beside it
+//! (`mask_subpanel`); this panel gives its height to the selected mask:
+//! its name, how a part joins its mask, its shape, its adjustments and
+//! its colour grading.
 //!
 //! Combining follows Lightroom: pick a mask, then Add, Subtract or
 //! Intersect, then make the part (drag a linear or radial, paint, or
 //! click Range / Subject / Sky / Background). The part reshapes the
 //! mask; the mask's own adjustments apply to the result.
 
-use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, SharedString};
-use rustyedit_core::{settings::MaskOverlayColor, MaskCombine};
+use gpui::{div, prelude::*, AnyElement, ClickEvent, Context, SharedString};
+use rustyedit_core::MaskCombine;
 use rustyedit_ui::sp;
 
 use crate::workspace::Workspace;
@@ -24,11 +21,14 @@ impl Workspace {
     /// adjustments again. Leaving it stops comparing and any pending join.
     pub(crate) fn show_masks_panel(&mut self, open: bool, cx: &mut Context<Self>) {
         self.develop_ui.masks_panel = open;
+        let ui = &mut self.develop_ui.gradients;
+        ui.hover_layer = None;
         if !open {
-            let ui = &mut self.develop_ui.gradients;
             ui.join = None;
             ui.compare = false;
         }
+        // Renders the sub-panel's layer thumbnails (or stops making them).
+        self.request_preview_update(cx);
         cx.notify();
     }
 
@@ -38,24 +38,7 @@ impl Workspace {
         };
         let theme = self.theme;
 
-        let mut create = vec![self.mask_tool_row(cx), self.auto_mask_buttons(cx)];
-        if let Some(banner) = self.join_banner(&develop, cx) {
-            create.push(banner);
-        } else if let Some(hint) = self.mask_tool_hint() {
-            create.push(
-                div()
-                    .text_size(sp(rustyedit_ui::type_size::CAPTION))
-                    .text_color(theme.text_faint)
-                    .child(hint)
-                    .into_any_element(),
-            );
-        }
-        create.push(self.blur_background_button(cx));
-
-        let mut sections = vec![
-            self.disclosure("masks-create", "New mask", create, cx),
-            self.disclosure("masks-layers", "Layers", self.gradient_list(&develop, cx), cx),
-        ];
+        let mut sections = Vec::new();
         let list = &develop.gradients;
         if let Some((ix, gradient)) = self
             .develop_ui
@@ -77,7 +60,6 @@ impl Workspace {
                     if joined { " \u{00B7} PART" } else { "" }
                 ))
                 .into_any_element()];
-            top.push(self.mask_view_row(ix, cx));
             top.extend(self.mask_combine_rows(ix, &gradient, joined, cx));
             if joined {
                 top.push(self.joined_note(ix, cx));
@@ -86,6 +68,7 @@ impl Workspace {
                 div()
                     .flex()
                     .flex_col()
+                    .flex_shrink_0()
                     .gap_2()
                     .mx_1p5()
                     .my_0p5()
@@ -118,13 +101,15 @@ impl Workspace {
                     cx,
                 ));
             }
+        } else {
+            sections.push(self.masks_panel_hint(list.is_empty()));
         }
         sections
     }
 
     /// While an Add / Subtract / Intersect waits for its part: what to do
     /// next, and a way out.
-    fn join_banner(
+    pub(super) fn join_banner(
         &self,
         develop: &rustyedit_core::DevelopSettings,
         cx: &mut Context<Self>,
@@ -174,79 +159,39 @@ impl Workspace {
         )
     }
 
-    /// Show the mask (in the chosen colour) and compare the photo with
-    /// and without it.
-    pub(super) fn mask_view_row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+    /// With no mask selected: where the masks are.
+    fn masks_panel_hint(&self, empty: bool) -> AnyElement {
         let theme = self.theme;
-        let ui = &self.develop_ui.gradients;
-        let current = self.settings.develop.mask_overlay;
-        let swatches = MaskOverlayColor::ALL.iter().map(|&colour| {
-            let [r, g, b] = colour.rgb();
-            let fill = gpui::rgb(((r as u32) << 16) | ((g as u32) << 8) | b as u32);
-            let chosen = colour == current;
-            div()
-                .id(SharedString::from(format!("mask-colour-{}", colour.label())))
-                .size(sp(14.0))
-                .rounded_full()
-                .bg(fill)
-                .border_2()
-                .border_color(if chosen { theme.text } else { theme.border_subtle })
-                .cursor_pointer()
-                .tooltip(rustyedit_ui::tip(
-                    format!("Show masks in {}", colour.label().to_lowercase()),
-                    &theme,
-                ))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
-                    this.update_settings(|s| s.develop.mask_overlay = colour, cx);
-                    // Picking a colour means wanting to see it.
-                    this.develop_ui.gradients.show_mask = true;
-                    cx.notify();
-                }))
-                .into_any_element()
-        });
-        let show = super::auto::small_button(
-            "masks-show-overlay",
-            rustyedit_ui::Icon::View,
-            "Overlay",
-            "Paint the mask over the photo, to see what it covers",
-            ui.show_mask,
-            true,
-            &theme,
-            cx.listener(|this, _: &ClickEvent, _w, cx| {
-                let ui = &mut this.develop_ui.gradients;
-                ui.show_mask = !ui.show_mask;
-                cx.notify();
-            }),
-        );
-        let compare = super::auto::small_button(
-            "masks-compare",
-            rustyedit_ui::Icon::BeforeAfter,
-            if ui.compare { "Showing before" } else { "Before" },
-            "Show the photo without this mask's adjustments, to compare; click again for after",
-            ui.compare,
-            true,
-            &theme,
-            cx.listener(move |this, _: &ClickEvent, _w, cx| {
-                let ui = &mut this.develop_ui.gradients;
-                ui.selected = Some(index);
-                ui.compare = !ui.compare;
-                cx.notify();
-            }),
-        );
         div()
             .flex()
-            .flex_row()
-            .flex_wrap()
+            .flex_col()
+            .flex_shrink_0()
             .items_center()
-            .justify_between()
             .gap_2()
-            .child(div().flex().flex_row().gap_1().child(show).child(compare))
-            .child(div().flex().flex_row().gap(px(5.0)).children(swatches))
+            .mx_2()
+            .my_3()
+            .px_3()
+            .py_4()
+            .rounded_md()
+            .border_1()
+            .border_color(theme.border_subtle)
+            .child(rustyedit_ui::icon(rustyedit_ui::Icon::Layers, 22.0, theme.text_faint))
+            .child(
+                div()
+                    .text_center()
+                    .text_size(sp(rustyedit_ui::type_size::BODY))
+                    .text_color(theme.text_muted)
+                    .child(if empty {
+                        "Make a mask with the tools in the Masks column beside this panel."
+                    } else {
+                        "Pick a mask in the Masks column to edit its shape and adjustments."
+                    }),
+            )
             .into_any_element()
     }
 
-    /// How the mask combines: for a part, which way it's joined (or made
-    /// a mask of its own); for any, buttons to join a new part to it.
+    /// For a part: which way it joins its mask (or made a mask of its
+    /// own). Joining a new part is in the sub-panel.
     pub(super) fn mask_combine_rows(
         &self,
         index: usize,
@@ -255,7 +200,6 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let theme = self.theme;
-        let pending = self.develop_ui.gradients.join;
         let mut rows = Vec::new();
         if joined {
             let segments = MaskCombine::ALL.iter().map(|&mode| {
@@ -301,62 +245,6 @@ impl Workspace {
                     .into_any_element(),
             );
         }
-        let join_button = |mode: MaskCombine, id: &'static str, label: &'static str, tip: &'static str| {
-            super::auto::small_button(
-                id,
-                match mode {
-                    MaskCombine::Subtract => rustyedit_ui::Icon::Minus,
-                    MaskCombine::Intersect => rustyedit_ui::Icon::Masks,
-                    _ => rustyedit_ui::Icon::Plus,
-                },
-                label,
-                tip,
-                pending == Some(mode),
-                true,
-                &theme,
-                cx.listener(move |this, _: &ClickEvent, _w, cx| {
-                    let ui = &mut this.develop_ui.gradients;
-                    ui.selected = Some(index);
-                    ui.join = if ui.join == Some(mode) { None } else { Some(mode) };
-                    // The new part is made fresh, not painted onto this one.
-                    ui.paint_layer = false;
-                    cx.notify();
-                }),
-            )
-        };
-        rows.push(
-            div()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .gap_1()
-                .child(
-                    div()
-                        .text_size(sp(rustyedit_ui::type_size::SMALL))
-                        .text_color(theme.text_faint)
-                        .child("Combine"),
-                )
-                .child(join_button(
-                    MaskCombine::Add,
-                    "masks-join-add",
-                    "Add",
-                    "Add another area to this mask: then make it with any mask tool",
-                ))
-                .child(join_button(
-                    MaskCombine::Subtract,
-                    "masks-join-subtract",
-                    "Subtract",
-                    "Take an area away from this mask: then make it with any mask tool",
-                ))
-                .child(join_button(
-                    MaskCombine::Intersect,
-                    "masks-join-intersect",
-                    "Intersect",
-                    "Keep only the part of this mask inside another: then make it with any mask tool",
-                ))
-                .into_any_element(),
-        );
         rows
     }
 

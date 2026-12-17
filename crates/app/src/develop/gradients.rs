@@ -1,5 +1,8 @@
-//! The mask tools and their layers (shown in the Masks panel, see
-//! `masks_panel`): Linear and Radial masks, brushes and ranges, with their own local adjustments.
+//! The mask tools: Linear and Radial masks, brushes, ranges and automatic
+//! masks, with their own local adjustments, and the selected mask's
+//! settings. The Masks tab shows them: the layers in the sub-panel
+//! (`mask_subpanel`), the selected mask's settings in the editing panel
+//! (`masks_panel`).
 //!
 //! With a tool picked, clicking the photo adds a gradient there (dragging
 //! sets its direction or size straight away). The selected gradient shows
@@ -56,6 +59,9 @@ pub(crate) struct GradientUi {
     pub(crate) join: Option<MaskCombine>,
     /// Shows the photo without the selected mask's group, to compare.
     pub(crate) compare: bool,
+    /// The layer the pointer is over in the Masks sub-panel: its mask
+    /// shows on the photo while it's there.
+    pub(crate) hover_layer: Option<usize>,
 }
 
 /// What a press at the pointer would do to the selected or another mask.
@@ -112,6 +118,7 @@ impl Default for GradientUi {
             paint_layer: false,
             join: None,
             compare: false,
+            hover_layer: None,
         }
     }
 }
@@ -123,6 +130,7 @@ impl GradientUi {
         self.compare = false;
         self.drag = None;
         self.pending = None;
+        self.hover_layer = None;
     }
 }
 
@@ -232,31 +240,6 @@ impl Workspace {
         }
     }
 
-    /// The "Blur background" shortcut.
-    pub(super) fn blur_background_button(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = self.theme;
-        div()
-            .id("gradient-background-blur")
-            .flex()
-            .items_center()
-            .justify_center()
-            .h(sp(24.0))
-            .rounded_md()
-            .border_1()
-            .border_color(theme.border_subtle)
-            .cursor_pointer()
-            .text_size(sp(rustyedit_ui::type_size::BODY))
-            .text_color(theme.text_muted)
-            .hover(|el| el.bg(theme.surface_elevated).text_color(theme.text))
-            .tooltip(rustyedit_ui::tip(
-                "Keep the middle sharp and blur the area around it, as a wide lens would",
-                &theme,
-            ))
-            .child("Blur background")
-            .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| this.add_background_blur(cx)))
-            .into_any_element()
-    }
-
     fn gradient_tool_button(&self, kind: GradientKind, cx: &mut Context<Self>) -> AnyElement {
         let theme = self.theme;
         let active = self.develop_ui.gradients.tool == Some(kind);
@@ -285,15 +268,7 @@ impl Workspace {
                     .hover(|el| el.bg(theme.surface_elevated).text_color(theme.text))
             })
             .child(rustyedit_ui::icon(
-                match kind {
-                    GradientKind::Linear => rustyedit_ui::Icon::LinearGradient,
-                    GradientKind::Radial => rustyedit_ui::Icon::RadialGradient,
-                    GradientKind::Brush => rustyedit_ui::Icon::Brush,
-                    GradientKind::Range => rustyedit_ui::Icon::RangeMask,
-                    GradientKind::Subject | GradientKind::Sky | GradientKind::Background => {
-                        rustyedit_ui::Icon::Auto
-                    }
-                },
+                kind_icon(kind),
                 16.0,
                 if active { theme.text } else { theme.text_muted },
             ))
@@ -313,285 +288,6 @@ impl Workspace {
                 } else {
                     this.toggle_photo_tool(kind.into(), cx);
                 }
-            }))
-            .into_any_element()
-    }
-
-    /// The masks as layers, front-most group first. A group is a mask
-    /// with its own adjustments, followed (indented) by the masks joined
-    /// to it, each marked with how: + adds, − subtracts, ∩ intersects.
-    /// Each row has an eye to show or hide it, its kind, name and notes,
-    /// and (on hover) buttons to reorder, duplicate and delete it; a
-    /// group's buttons act on the whole group.
-    pub(super) fn gradient_list(&self, develop: &DevelopSettings, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let theme = self.theme;
-        let list = &develop.gradients;
-        let gradients = list.as_slice();
-        if gradients.is_empty() {
-            return vec![div()
-                .text_size(sp(rustyedit_ui::type_size::CAPTION))
-                .text_color(theme.text_faint)
-                .child("Make a mask above: its layer and settings appear here.")
-                .into_any_element()];
-        }
-        let count = gradients.len();
-        let mut rows = vec![div()
-            .flex()
-            .flex_row()
-            .justify_between()
-            .text_size(sp(rustyedit_ui::type_size::CAPTION))
-            .text_color(theme.text_faint)
-            .child(format!("{count} of {MAX_GRADIENTS} layers"))
-            .child(
-                div()
-                    .id("gradients-clear")
-                    .cursor_pointer()
-                    .hover(|el| el.text_color(theme.danger))
-                    .child("Clear all")
-                    .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
-                        this.develop_ui.gradients.reset_selection();
-                        this.edit_gradients("Clear masks", cx, |d| d.gradients.clear());
-                    })),
-            )
-            .into_any_element()];
-
-        // Groups front-most first; each group's layers in order.
-        let mut groups = Vec::new();
-        let mut base = 0;
-        while base < count {
-            let range = list.group_range(base);
-            base = range.end;
-            groups.push(range);
-        }
-        let selected_ix = self.develop_ui.gradients.selected;
-        let selected_group = selected_ix.map(|ix| list.group_base(ix));
-        let mut layers: Vec<AnyElement> = Vec::new();
-        for range in groups.into_iter().rev() {
-            for ix in range.clone() {
-                let joined = ix != range.start;
-                let gradient = &gradients[ix];
-                let in_selected_group = selected_group == Some(range.start);
-                layers.push(self.layer_row(ix, gradient, joined, in_selected_group, cx));
-            }
-        }
-        rows.push(
-            div()
-                .flex()
-                .flex_col()
-                .bg(theme.background.opacity(0.45))
-                .border_1()
-                .border_color(theme.border_subtle)
-                .children(layers)
-                .into_any_element(),
-        );
-        rows
-    }
-
-    /// One row of the layer list. `joined`: it reshapes the mask of the
-    /// group it's in rather than starting one.
-    fn layer_row(
-        &self,
-        ix: usize,
-        gradient: &Gradient,
-        joined: bool,
-        in_selected_group: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let theme = self.theme;
-        let selected = self.develop_ui.gradients.selected == Some(ix);
-        let hidden = gradient.hidden;
-        let group = SharedString::from(format!("gradient-layer-{ix}"));
-        let action = |id: &'static str,
-                      glyph: &'static str,
-                      tip: &'static str,
-                      danger: bool,
-                      on_click: Box<dyn Fn(&mut Workspace, &mut Context<Workspace>)>,
-                      cx: &mut Context<Self>|
-         -> AnyElement {
-            let entity = cx.entity();
-            div()
-                .id((id, ix))
-                .flex_shrink_0()
-                .px_1()
-                .text_size(sp(rustyedit_ui::type_size::SMALL))
-                .text_color(theme.text_faint)
-                .cursor_pointer()
-                .hover(|el| el.text_color(if danger { theme.danger } else { theme.text }))
-                .tooltip(rustyedit_ui::tip(tip, &theme))
-                .child(glyph)
-                .on_click(move |_: &ClickEvent, _w: &mut gpui::Window, cx: &mut gpui::App| {
-                    cx.stop_propagation();
-                    entity.update(cx, |this, cx| on_click(this, cx));
-                })
-                .into_any_element()
-        };
-
-        let eye = {
-            let entity = cx.entity();
-            div()
-                .id(("gradient-eye", ix))
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(sp(20.0))
-                .cursor_pointer()
-                .tooltip(rustyedit_ui::tip(
-                    match (hidden, joined) {
-                        (true, false) => "Show mask",
-                        (false, false) => "Hide mask",
-                        (true, true) => "Use this part again",
-                        (false, true) => "Leave this part out",
-                    },
-                    &theme,
-                ))
-                .child(rustyedit_ui::icon(
-                    rustyedit_ui::Icon::View,
-                    14.0,
-                    if hidden { theme.text_faint.opacity(0.5) } else { theme.text_muted },
-                ))
-                .on_click(move |_: &ClickEvent, _w: &mut gpui::Window, cx: &mut gpui::App| {
-                    cx.stop_propagation();
-                    entity.update(cx, |this, cx| {
-                        this.edit_gradient(ix, "Show or hide mask", cx, |g| g.hidden = !g.hidden);
-                    });
-                })
-        };
-
-        let mut note = Vec::new();
-        if gradient.opacity < 99.5 {
-            note.push(format!("{:.0}%", gradient.opacity));
-        }
-        if gradient.invert {
-            note.push("inverted".to_string());
-        }
-        if gradient.kind != GradientKind::Range && gradient.has_range() {
-            note.push("range".to_string());
-        }
-
-        let actions: Vec<AnyElement> = if joined {
-            vec![action(
-                "gradient-del",
-                "\u{2715}",
-                "Delete this part",
-                true,
-                Box::new(move |this, cx| this.remove_gradient(ix, cx)),
-                cx,
-            )]
-        } else {
-            vec![
-                action(
-                    "gradient-up",
-                    "\u{25B2}",
-                    "Bring forward",
-                    false,
-                    Box::new(move |this, cx| this.move_gradient(ix, 1, cx)),
-                    cx,
-                ),
-                action(
-                    "gradient-down",
-                    "\u{25BC}",
-                    "Send back",
-                    false,
-                    Box::new(move |this, cx| this.move_gradient(ix, -1, cx)),
-                    cx,
-                ),
-                action(
-                    "gradient-dup",
-                    "\u{29C9}",
-                    "Duplicate mask",
-                    false,
-                    Box::new(move |this, cx| this.duplicate_gradient(ix, cx)),
-                    cx,
-                ),
-                action(
-                    "gradient-del",
-                    "\u{2715}",
-                    "Delete mask (with its parts)",
-                    true,
-                    Box::new(move |this, cx| this.remove_gradient(ix, cx)),
-                    cx,
-                ),
-            ]
-        };
-
-        div()
-            .id(("gradient", ix))
-            .group(group.clone())
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap_1()
-            .h(sp(if joined { 24.0 } else { 28.0 }))
-            .px_1()
-            .when(joined, |el| el.pl(sp(14.0)))
-            .cursor_pointer()
-            .text_size(sp(rustyedit_ui::type_size::BODY))
-            .when(selected, |el| el.bg(theme.accent_muted).text_color(theme.text))
-            .when(!selected && in_selected_group, |el| {
-                el.bg(theme.accent_muted.opacity(0.35)).text_color(theme.text_muted)
-            })
-            .when(!selected && !in_selected_group, |el| {
-                el.text_color(theme.text_muted)
-                    .hover(|el| el.bg(theme.surface_elevated).text_color(theme.text))
-            })
-            .when(hidden, |el| el.opacity(0.55))
-            .child(eye)
-            .when(joined, |el| {
-                el.child(
-                    div()
-                        .flex_shrink_0()
-                        .w(sp(12.0))
-                        .text_color(match gradient.combine {
-                            MaskCombine::Subtract => theme.danger,
-                            _ => theme.accent,
-                        })
-                        .child(combine_glyph(gradient.combine)),
-                )
-            })
-            .child(rustyedit_ui::icon(
-                kind_icon(gradient.kind),
-                14.0,
-                if selected { theme.text } else { theme.text_muted },
-            ))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(sp(0.0))
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .child(if gradient.lens_focus {
-                        format!("{} {} \u{00B7} lens focus", gradient.kind.label(), ix + 1)
-                    } else {
-                        format!("{} {}", gradient.kind.label(), ix + 1)
-                    }),
-            )
-            .when(!note.is_empty(), |el| {
-                el.child(
-                    div()
-                        .flex_shrink_0()
-                        .text_size(sp(rustyedit_ui::type_size::CAPTION))
-                        .text_color(theme.text_faint)
-                        .child(note.join(" \u{00B7} ")),
-                )
-            })
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .flex_shrink_0()
-                    .invisible()
-                    .group_hover(group.clone(), |s| s.visible())
-                    .children(actions),
-            )
-            .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
-                let ui = &mut this.develop_ui.gradients;
-                if ui.selected != Some(ix) {
-                    ui.join = None;
-                }
-                ui.selected = Some(ix);
-                cx.notify();
             }))
             .into_any_element()
     }
@@ -1304,7 +1000,7 @@ impl Workspace {
     /// Adds a layer that blurs everything outside a soft oval in the middle
     /// of the photo: a quick lens-blur background. Move and resize it like
     /// any radial, and set how much it blurs with its Blur slider.
-    fn add_background_blur(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn add_background_blur(&mut self, cx: &mut Context<Self>) {
         let layer = Gradient {
             kind: GradientKind::Radial,
             start: (0.5, 0.5),
@@ -1338,7 +1034,7 @@ impl Workspace {
 
     /// Adds a Range layer: a mask that needs no dragging, starting on the
     /// shadows.
-    fn add_range_layer(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn add_range_layer(&mut self, cx: &mut Context<Self>) {
         let layer = Gradient {
             kind: GradientKind::Range,
             luma_range: (0.0, 0.4),
@@ -1510,7 +1206,7 @@ impl Workspace {
         );
     }
 
-    fn edit_gradient(
+    pub(super) fn edit_gradient(
         &mut self,
         index: usize,
         label: &str,
@@ -1556,7 +1252,7 @@ impl Workspace {
 
     /// Moves a mask and its parts towards the front (`1`) or back (`-1`);
     /// the selection follows.
-    fn move_gradient(&mut self, index: usize, delta: i32, cx: &mut Context<Self>) {
+    pub(super) fn move_gradient(&mut self, index: usize, delta: i32, cx: &mut Context<Self>) {
         let Some(list) = self.catalog.selected_asset().map(|a| a.develop.gradients) else {
             return;
         };
@@ -1585,7 +1281,7 @@ impl Workspace {
     }
 
     /// Copies a mask (with its parts) or a part, and selects the copy.
-    fn duplicate_gradient(&mut self, index: usize, cx: &mut Context<Self>) {
+    pub(super) fn duplicate_gradient(&mut self, index: usize, cx: &mut Context<Self>) {
         let mut copy = None;
         self.edit_gradients("Duplicate mask", cx, |d| {
             copy = if d.gradients.combine_of(index) == MaskCombine::New {
@@ -1606,7 +1302,7 @@ impl Workspace {
     }
 
     /// Removes a mask with its parts, or just a part.
-    fn remove_gradient(&mut self, index: usize, cx: &mut Context<Self>) {
+    pub(super) fn remove_gradient(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(list) = self.catalog.selected_asset().map(|a| a.develop.gradients) else {
             return;
         };
@@ -1618,6 +1314,7 @@ impl Workspace {
         let ui = &mut self.develop_ui.gradients;
         ui.drag = None;
         ui.join = None;
+        ui.hover_layer = None;
         ui.selected = match ui.selected {
             Some(s) if removed.contains(&s) => None,
             Some(s) if s >= removed.end => Some(s - removed.len()),
@@ -2282,18 +1979,17 @@ pub(super) fn kind_icon(kind: GradientKind) -> rustyedit_ui::Icon {
         GradientKind::Radial => rustyedit_ui::Icon::RadialGradient,
         GradientKind::Brush => rustyedit_ui::Icon::Brush,
         GradientKind::Range => rustyedit_ui::Icon::RangeMask,
-        GradientKind::Subject | GradientKind::Sky | GradientKind::Background => {
-            rustyedit_ui::Icon::Auto
-        }
+        GradientKind::Subject => rustyedit_ui::Icon::Subject,
+        GradientKind::Sky => rustyedit_ui::Icon::Sky,
+        GradientKind::Background => rustyedit_ui::Icon::Background,
     }
 }
 
-/// How a joined mask is marked in the list.
-pub(super) fn combine_glyph(combine: MaskCombine) -> &'static str {
+/// The icon for how a part joins its mask.
+pub(super) fn combine_icon(combine: MaskCombine) -> rustyedit_ui::Icon {
     match combine {
-        MaskCombine::New => "",
-        MaskCombine::Add => "+",
-        MaskCombine::Subtract => "\u{2212}",
-        MaskCombine::Intersect => "\u{2229}",
+        MaskCombine::Subtract => rustyedit_ui::Icon::MaskSubtract,
+        MaskCombine::Intersect => rustyedit_ui::Icon::MaskIntersect,
+        MaskCombine::Add | MaskCombine::New => rustyedit_ui::Icon::MaskAdd,
     }
 }

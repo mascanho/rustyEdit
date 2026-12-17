@@ -112,6 +112,36 @@ pub enum Icon {
     /// Two overlapping photo frames with a plus between them: merging a
     /// bracket of exposures into one.
     MergeHdr,
+    /// Automatic masks: a person (the subject), a cloud with the sun (the
+    /// sky), and a person in a dotted frame (everything but the subject).
+    Subject,
+    Sky,
+    Background,
+    /// How a part joins its mask, as boolean shapes: the union of two
+    /// circles, the first with the second cut away, and their overlap.
+    MaskAdd,
+    MaskSubtract,
+    MaskIntersect,
+    /// The eye struck through: hidden.
+    EyeOff,
+    /// Three stacked sheets: layers.
+    Layers,
+    /// A picture with a solid area painted over it: the mask overlay.
+    MaskOverlay,
+    /// Out-of-focus discs of light: lens blur.
+    Bokeh,
+    /// Arrows: bring forward / send back.
+    ArrowUp,
+    ArrowDown,
+}
+
+/// The two circles the mask-combining icons are drawn from: centres, the
+/// radius, and the angle (from each centre) of where they cross.
+const VENN_LEFT: (f32, f32) = (5.8, 8.0);
+const VENN_RIGHT: (f32, f32) = (10.2, 8.0);
+const VENN_R: f32 = 4.3;
+fn venn_crossing() -> f32 {
+    ((VENN_RIGHT.0 - VENN_LEFT.0) / 2.0 / VENN_R).acos().to_degrees()
 }
 
 /// `icon` drawn `size` pixels square in `color`.
@@ -194,6 +224,11 @@ impl Pen {
         let points: Vec<_> = points.iter().map(|&(x, y)| self.at(x, y)).collect();
         self.fill.add_polygon(&points, true);
         self.has_fill = true;
+    }
+
+    /// Points along an arc, for building outlines from several arcs.
+    fn arc_path(&self, cx: f32, cy: f32, r: f32, from: f32, to: f32) -> Vec<(f32, f32)> {
+        self.arc_points(cx, cy, r, from, to)
     }
 
     fn dot(&mut self, cx: f32, cy: f32, r: f32) {
@@ -403,15 +438,18 @@ fn paint_icon(window: &mut Window, bounds: Bounds<Pixels>, icon: Icon, color: Hs
             pen.line(&[(3.5, 14.2), (12.5, 14.2)]);
         }
         Icon::LinearGradient => {
+            // Full strength at the top, fading out in thinning bands.
             pen.shape(&[(2.0, 2.0), (14.0, 2.0), (14.0, 14.0), (2.0, 14.0)]);
-            pen.line(&[(2.0, 5.5), (14.0, 5.5)]);
-            pen.line(&[(2.0, 8.0), (14.0, 8.0)]);
-            pen.line(&[(2.0, 10.5), (14.0, 10.5)]);
+            pen.solid(&[(2.0, 2.0), (14.0, 2.0), (14.0, 5.0), (2.0, 5.0)]);
+            pen.line(&[(2.0, 7.6), (14.0, 7.6)]);
+            pen.line(&[(2.0, 10.0), (14.0, 10.0)]);
+            pen.line(&[(4.0, 12.2), (12.0, 12.2)]);
         }
         Icon::RadialGradient => {
+            // Full strength in the middle, fading out to the ring.
             pen.shape(&[(2.0, 2.0), (14.0, 2.0), (14.0, 14.0), (2.0, 14.0)]);
             pen.circle(8.0, 8.0, 4.0);
-            pen.dot(8.0, 8.0, 1.1);
+            pen.dot(8.0, 8.0, 2.0);
         }
         Icon::Crop => {
             pen.line(&[(4.5, 1.5), (4.5, 11.5), (14.5, 11.5)]);
@@ -484,14 +522,18 @@ fn paint_icon(window: &mut Window, bounds: Bounds<Pixels>, icon: Icon, color: Hs
             pen.line(&[(5.0, 8.0), (11.0, 8.0)]);
         }
         Icon::Masks => {
-            pen.circle(6.0, 8.0, 4.2);
-            pen.circle(10.0, 8.0, 4.2);
+            pen.circle(VENN_LEFT.0, VENN_LEFT.1, VENN_R);
+            pen.circle(VENN_RIGHT.0, VENN_RIGHT.1, VENN_R);
         }
         Icon::RangeMask => {
-            pen.line(&[(2.0, 8.0), (14.0, 8.0)]);
-            pen.line(&[(5.0, 4.0), (5.0, 12.0)]);
-            pen.line(&[(11.0, 4.0), (11.0, 12.0)]);
-            pen.solid(&[(5.0, 6.2), (11.0, 6.2), (11.0, 9.8), (5.0, 9.8)]);
+            // A dark-to-light tone bar, and the picked range's two handles.
+            pen.shape(&[(1.5, 2.5), (14.5, 2.5), (14.5, 8.0), (1.5, 8.0)]);
+            pen.solid(&[(1.5, 2.5), (5.0, 2.5), (5.0, 8.0), (1.5, 8.0)]);
+            pen.line(&[(6.8, 2.5), (6.8, 8.0)]);
+            pen.line(&[(8.6, 2.5), (8.6, 8.0)]);
+            pen.solid(&[(5.0, 10.2), (7.2, 13.8), (2.8, 13.8)]);
+            pen.solid(&[(11.0, 10.2), (13.2, 13.8), (8.8, 13.8)]);
+            pen.line(&[(7.2, 12.6), (8.8, 12.6)]);
         }
         Icon::Clipping => {
             pen.shape(&[(2.0, 2.0), (14.0, 2.0), (14.0, 14.0), (2.0, 14.0)]);
@@ -545,6 +587,84 @@ fn paint_icon(window: &mut Window, bounds: Bounds<Pixels>, icon: Icon, color: Hs
             pen.shape(&[(7.0, 6.0), (14.5, 6.0), (14.5, 13.5), (7.0, 13.5)]);
             pen.line(&[(11.75, 8.3), (11.75, 11.2)]);
             pen.line(&[(10.3, 9.75), (13.2, 9.75)]);
+        }
+        Icon::Subject => {
+            pen.circle(8.0, 5.3, 2.6);
+            let shoulders = pen.arc_path(8.0, 15.2, 5.6, 200.0, 340.0);
+            pen.line(&shoulders);
+            pen.line(&[(2.7, 13.3), (2.7, 14.5), (13.3, 14.5), (13.3, 13.3)]);
+        }
+        Icon::Sky => {
+            // The sun peeking out from behind a cloud.
+            pen.arc(11.2, 5.0, 2.4, 150.0, 380.0);
+            for angle in [-90.0f32, -45.0, 0.0, 45.0] {
+                let (s, c) = angle.to_radians().sin_cos();
+                pen.line(&[(11.2 + 3.4 * c, 5.0 + 3.4 * s), (11.2 + 4.6 * c, 5.0 + 4.6 * s)]);
+            }
+            let mut cloud = pen.arc_path(4.6, 11.0, 2.5, 90.0, 250.0);
+            cloud.extend(pen.arc_path(8.0, 8.6, 3.2, 195.0, 340.0));
+            cloud.extend(pen.arc_path(11.4, 11.2, 2.3, 280.0, 450.0));
+            pen.shape(&cloud);
+        }
+        Icon::Background => {
+            // A person in a frame whose every other part is dotted in.
+            pen.shape(&[(1.5, 1.5), (14.5, 1.5), (14.5, 14.5), (1.5, 14.5)]);
+            pen.circle(8.0, 7.0, 2.1);
+            let shoulders = pen.arc_path(8.0, 15.3, 4.4, 205.0, 335.0);
+            pen.line(&shoulders);
+            for (x, y) in [(4.0, 4.0), (4.0, 7.0), (4.0, 10.0), (4.0, 12.5), (12.0, 4.0), (12.0, 7.0), (12.0, 10.0), (12.0, 12.5)] {
+                pen.dot(x, y, 0.75);
+            }
+        }
+        Icon::MaskAdd => {
+            let a = venn_crossing();
+            let mut union = pen.arc_path(VENN_LEFT.0, VENN_LEFT.1, VENN_R, a, 360.0 - a);
+            union.extend(pen.arc_path(VENN_RIGHT.0, VENN_RIGHT.1, VENN_R, 180.0 + a, 540.0 - a));
+            pen.solid(&union);
+        }
+        Icon::MaskSubtract => {
+            let a = venn_crossing();
+            let mut left = pen.arc_path(VENN_LEFT.0, VENN_LEFT.1, VENN_R, a, 360.0 - a);
+            left.extend(pen.arc_path(VENN_RIGHT.0, VENN_RIGHT.1, VENN_R, 180.0 + a, 180.0 - a));
+            pen.solid(&left);
+            pen.circle(VENN_RIGHT.0, VENN_RIGHT.1, VENN_R);
+        }
+        Icon::MaskIntersect => {
+            let a = venn_crossing();
+            pen.circle(VENN_LEFT.0, VENN_LEFT.1, VENN_R);
+            pen.circle(VENN_RIGHT.0, VENN_RIGHT.1, VENN_R);
+            let mut lens = pen.arc_path(VENN_LEFT.0, VENN_LEFT.1, VENN_R, -a, a);
+            lens.extend(pen.arc_path(VENN_RIGHT.0, VENN_RIGHT.1, VENN_R, 180.0 - a, 180.0 + a));
+            pen.solid(&lens);
+        }
+        Icon::EyeOff => {
+            pen.line(&[(1.0, 8.0), (4.0, 4.6), (8.0, 3.2), (12.0, 4.6), (15.0, 8.0)]);
+            pen.line(&[(1.0, 8.0), (4.0, 11.4), (8.0, 12.8), (12.0, 11.4), (15.0, 8.0)]);
+            pen.circle(8.0, 8.0, 2.2);
+            pen.line(&[(2.5, 13.5), (13.5, 2.5)]);
+        }
+        Icon::Layers => {
+            pen.shape(&[(8.0, 2.0), (14.5, 5.5), (8.0, 9.0), (1.5, 5.5)]);
+            pen.line(&[(1.5, 8.3), (8.0, 11.8), (14.5, 8.3)]);
+            pen.line(&[(1.5, 11.0), (8.0, 14.5), (14.5, 11.0)]);
+        }
+        Icon::MaskOverlay => {
+            pen.shape(&[(1.5, 2.5), (14.5, 2.5), (14.5, 13.5), (1.5, 13.5)]);
+            pen.dot(9.0, 9.0, 4.0);
+        }
+        Icon::Bokeh => {
+            pen.circle(4.5, 5.0, 2.6);
+            pen.circle(11.3, 4.2, 1.8);
+            pen.circle(11.0, 11.0, 3.2);
+            pen.dot(4.6, 12.0, 1.4);
+        }
+        Icon::ArrowUp => {
+            pen.line(&[(8.0, 13.5), (8.0, 3.0)]);
+            pen.line(&[(4.0, 7.0), (8.0, 3.0), (12.0, 7.0)]);
+        }
+        Icon::ArrowDown => {
+            pen.line(&[(8.0, 2.5), (8.0, 13.0)]);
+            pen.line(&[(4.0, 9.0), (8.0, 13.0), (12.0, 9.0)]);
         }
     }
     pen.paint(window, color);

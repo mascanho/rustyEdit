@@ -121,7 +121,7 @@ impl Workspace {
         for (title, progress) in self.auto_mask_activity() {
             out.push(Activity {
                 id: "auto-mask",
-                icon: Icon::Auto,
+                icon: Icon::Masks,
                 title,
                 detail: match progress {
                     Some(p) => format!("{:.0}%", p * 100.0),

@@ -12,6 +12,8 @@
 //! - `look`: Match look and New preset from photo
 //! - `retouch`: Heal and Clone spots, and drawing / dragging them
 //! - `gradients`: Linear and Radial masks with local adjustments
+//! - `masks_panel`, `mask_subpanel`: the Masks tab: the selected mask's
+//!   settings in the editing panel, the masks as layers in a column beside it
 //! - `sections`: each editing section's title bar (drag grip, reset
 //!   button, on/off switch) and the user's section order
 //! - `curve_editor`, `color_mixer`, `color_grading`: the editing panel's
@@ -25,6 +27,7 @@ mod adjustments;
 mod auto;
 mod auto_masks;
 mod masks_panel;
+mod mask_subpanel;
 mod camera;
 mod color_grading;
 mod color_mixer;
@@ -266,7 +269,15 @@ impl Workspace {
             panel_children,
         )
         .into_any_element();
-        let panel = self.dock_with_rail(panel_side, Some(panel), cx);
+        let mut panel = self.dock_with_rail(panel_side, Some(panel), cx);
+        // The Masks sub-panel sits on the photo's side of the rail, so the
+        // rail stays put as it opens.
+        if let Some(subpanel) = self.render_mask_subpanel(panel_side, cx) {
+            match panel_side {
+                DockSide::Right => panel.insert(0, subpanel),
+                DockSide::Left => panel.push(subpanel),
+            }
+        }
         let tools = tools_side
             .filter(|side| *side != panel_side)
             .map(|side| (side, self.render_develop_tools_dock(side, cx)));

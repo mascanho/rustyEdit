@@ -150,6 +150,10 @@ pub fn disclosure_section_with(
         .mx_1p5()
         .my_0p5()
         .when(fill, |el| el.flex_1().min_h(px(0.0)))
+        // Clipped to its rounded corners, a card has no minimum height, so
+        // in a full panel it would be squashed (its controls cut off)
+        // rather than the panel scrolling. It keeps its height instead.
+        .when(!fill, |el| el.flex_shrink_0())
         .rounded_md()
         .overflow_hidden()
         .border_1()

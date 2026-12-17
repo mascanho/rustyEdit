@@ -87,7 +87,7 @@ impl Workspace {
                 .text_color(if busy { theme.text_faint } else { theme.text_muted })
                 .hover(|el| el.bg(theme.surface_elevated).text_color(theme.text))
                 .tooltip(rustyedit_ui::tip(tip, &theme))
-                .child(rustyedit_ui::icon(rustyedit_ui::Icon::Auto, 12.0, theme.text_muted))
+                .child(rustyedit_ui::icon(super::gradients::kind_icon(kind), 12.0, theme.text_muted))
                 .child(if busy { "\u{2026}" } else { kind.label() })
                 .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
                     this.add_auto_mask(kind, cx)

@@ -45,6 +45,10 @@ pub(crate) struct LivePreview {
     shown_mask: MaskView,
     /// It shows the whole canvas, for the Crop tool.
     shown_crop_full: bool,
+    /// The Masks sub-panel's layer thumbnails (the photo with each layer's
+    /// mask painted on), in layer order, and the photo they're of.
+    mask_thumbs: Vec<Arc<RenderImage>>,
+    mask_thumbs_for: Option<u64>,
     /// A render is running on the background executor.
     busy: bool,
     /// Adjustments changed while busy; render again when it finishes.
@@ -77,6 +81,22 @@ impl LivePreview {
     /// (see `release_retired`).
     pub(crate) fn retire_image(&mut self, image: Arc<RenderImage>) {
         self.retire(image);
+    }
+
+    /// Layer `index`'s thumbnail, if the last render made one for `asset`
+    /// with `count` layers (an older one would show the wrong mask).
+    pub(crate) fn mask_thumb(&self, asset: u64, count: usize, index: usize) -> Option<Arc<RenderImage>> {
+        if self.mask_thumbs_for != Some(asset) || self.mask_thumbs.len() != count {
+            return None;
+        }
+        self.mask_thumbs.get(index).cloned()
+    }
+
+    fn show_mask_thumbs(&mut self, thumbs: Vec<Arc<RenderImage>>, asset: u64) {
+        for old in std::mem::replace(&mut self.mask_thumbs, thumbs) {
+            self.retire(old);
+        }
+        self.mask_thumbs_for = Some(asset);
     }
 
     /// Pixel size of the current frame.
@@ -112,6 +132,10 @@ impl LivePreview {
             self.retire(old);
         }
         self.before_key = None;
+        for old in std::mem::take(&mut self.mask_thumbs) {
+            self.retire(old);
+        }
+        self.mask_thumbs_for = None;
         for old in self.detail.take() {
             self.retire(old);
         }
@@ -168,9 +192,10 @@ impl Workspace {
         }
     }
 
-    /// The mask layer to paint over the preview (the selected one, while
-    /// "Show mask" is on) and the group left out to compare without it
-    /// (the selected one's, while its Before is held).
+    /// The mask layer to paint over the preview (one hovered in the Masks
+    /// sub-panel, else the selected one while "Show mask" is on) and the
+    /// group left out to compare without it (the selected one's, while its
+    /// Before is held).
     pub(crate) fn mask_in_view(&self) -> MaskView {
         use crate::workspace::Mode;
         let colour = self.settings.develop.mask_overlay.rgb();
@@ -181,9 +206,12 @@ impl Workspace {
         let list = &asset.develop.gradients;
         let live = self.mode == Mode::Develop && self.preview_override.is_none();
         let selected = ui.selected.filter(|ix| live && *ix < list.len());
+        let fitted = self.develop_ui.zoom.scale.is_none();
+        let hovered = ui
+            .hover_layer
+            .filter(|ix| live && fitted && self.develop_ui.masks_panel && *ix < list.len());
         MaskView {
-            overlay: selected
-                .filter(|_| ui.show_mask && self.develop_ui.zoom.scale.is_none()),
+            overlay: hovered.or(selected.filter(|_| ui.show_mask && fitted)),
             colour,
             // Only while the Masks panel shows the compare button.
             without: selected
@@ -300,6 +328,12 @@ impl Workspace {
             ..DevelopSettings::default()
         };
         let proof = self.develop_ui.proof.settings();
+        // The Masks sub-panel shows each layer's mask on a small copy.
+        let thumbs_wanted = self.mode == crate::workspace::Mode::Develop
+            && self.develop_ui.masks_panel
+            && self.preview_override.is_none()
+            && !shown.gradients.is_empty();
+        let photo = source.origin();
         let before_key = (asset_id, geometry);
         let need_before =
             self.ba_active() && self.live_preview.before_key.as_ref() != Some(&before_key);
@@ -312,6 +346,8 @@ impl Workspace {
         let framing = frame;
         let render = cx.background_executor().spawn(async move {
             let mut frame = rustyedit_processing::render_preview(&source, &settings, clipping);
+            let thumbs = thumbs_wanted
+                .then(|| mask_thumbnails(&frame.bgra, &shown, oriented, photo, mask.colour));
             // Soft proof (and the gamut warning) on top of the frame.
             if let Some(proof) = &proof {
                 rustyedit_processing::apply_proof(&mut frame.bgra, proof);
@@ -343,11 +379,11 @@ impl Workspace {
                 }
                 to_render_image(plain.bgra)
             });
-            (to_render_image(frame.bgra), frame.histogram, before)
+            (to_render_image(frame.bgra), frame.histogram, before, thumbs)
         });
 
         cx.spawn(async move |this, cx| {
-            let (image, histogram, before) = render.await;
+            let (image, histogram, before, thumbs) = render.await;
             this.update(cx, |this, cx| {
                 this.live_preview.busy = false;
                 // A render for a photo that's no longer selected is dropped
@@ -356,6 +392,9 @@ impl Workspace {
                     this.live_preview.show(image, framing, mask, crop_full);
                     if let Some(before) = before {
                         this.live_preview.show_before(before, before_key);
+                    }
+                    if let Some(thumbs) = thumbs {
+                        this.live_preview.show_mask_thumbs(thumbs, asset_id);
                     }
                     this.develop_histogram = Some((asset_id, Arc::new(histogram)));
                 }
@@ -368,6 +407,57 @@ impl Workspace {
         })
         .detach();
     }
+}
+
+/// Longest edge of a layer thumbnail, in pixels (shown at half that on a
+/// Retina display).
+const THUMB_EDGE: u32 = 112;
+
+/// A small copy of `frame` per mask layer, dimmed, with the layer's mask
+/// painted on in `colour`: a mask's whole combined shape, a part's own.
+fn mask_thumbnails(
+    frame: &RgbaImage,
+    settings: &DevelopSettings,
+    oriented: (f32, f32),
+    photo: u64,
+    colour: [u8; 3],
+) -> Vec<Arc<RenderImage>> {
+    let (w, h) = frame.dimensions();
+    if w == 0 || h == 0 {
+        return Vec::new();
+    }
+    let scale = THUMB_EDGE as f32 / w.max(h) as f32;
+    let (tw, th) = (
+        ((w as f32 * scale).round() as u32).max(1),
+        ((h as f32 * scale).round() as u32).max(1),
+    );
+    let mut small = image::imageops::thumbnail(frame, tw, th);
+    // Dimmed, so the mask's colour stands out.
+    for px in small.pixels_mut() {
+        for c in &mut px.0[..3] {
+            *c = (*c as f32 * 0.55) as u8;
+        }
+    }
+    let list = &settings.gradients;
+    (0..list.len())
+        .map(|ix| {
+            let mut thumb = small.clone();
+            if list.combine_of(ix) == rustyedit_core::MaskCombine::New {
+                rustyedit_processing::overlay_mask(&mut thumb, settings, ix, oriented, photo, colour);
+            } else {
+                // A part on its own, as if it were a mask by itself.
+                let mut alone = *settings;
+                alone.gradients = rustyedit_core::Gradients::default();
+                alone.gradients.push(rustyedit_core::Gradient {
+                    combine: rustyedit_core::MaskCombine::New,
+                    hidden: false,
+                    ..list.as_slice()[ix]
+                });
+                rustyedit_processing::overlay_mask(&mut thumb, &alone, 0, oriented, photo, colour);
+            }
+            to_render_image(thumb)
+        })
+        .collect()
 }
 
 /// Wraps a BGRA frame as an image GPUI can upload as-is.
