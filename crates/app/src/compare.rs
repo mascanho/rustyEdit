@@ -27,6 +27,9 @@ impl Workspace {
     pub(crate) fn set_library_view(&mut self, view: LibraryView, cx: &mut Context<Self>) {
         self.library_view = view;
         self.bottom_menu = None;
+        if view == LibraryView::Grid {
+            self.scroll_grid_to_selected();
+        }
         if view != LibraryView::Loupe {
             self.loupe_zoom = None;
         } else {
@@ -458,7 +461,7 @@ impl Workspace {
                 el.child(div().absolute().top(sp(4.0)).right(sp(4.0)).child(
                     rustyedit_ui::glyph_button(
                         SharedString::from(format!("survey-remove-{ix}")),
-                        "\u{2715}",
+                        rustyedit_ui::Icon::Close,
                         "Remove from survey",
                         theme.text,
                         true,

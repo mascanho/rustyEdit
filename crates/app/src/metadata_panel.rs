@@ -58,7 +58,7 @@ impl Workspace {
                 )
                 .child(rustyedit_ui::glyph_button(
                     "metadata-edit-keywords",
-                    "#",
+                    rustyedit_ui::Icon::Tag,
                     "Edit keywords",
                     theme.text_muted,
                     true,

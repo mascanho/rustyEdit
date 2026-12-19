@@ -718,7 +718,7 @@ impl Workspace {
                             )
                             .child(rustyedit_ui::glyph_button(
                                 SharedString::from(format!("missing-locate-{index}")),
-                                "\u{2315}",
+                                rustyedit_ui::Icon::Search,
                                 "Locate this file",
                                 theme.accent,
                                 true,
@@ -729,7 +729,7 @@ impl Workspace {
                             ))
                             .child(rustyedit_ui::glyph_button(
                                 SharedString::from(format!("missing-remove-{index}")),
-                                "\u{2715}",
+                                rustyedit_ui::Icon::Close,
                                 "Remove from catalog",
                                 theme.text_muted,
                                 true,
@@ -946,7 +946,7 @@ impl Workspace {
             .pt_1()
             .child(rustyedit_ui::glyph_button(
                 "file-reveal",
-                "\u{2197}",
+                rustyedit_ui::Icon::Reveal,
                 "Reveal in Finder",
                 theme.text_muted,
                 true,
@@ -957,7 +957,7 @@ impl Workspace {
             ))
             .child(rustyedit_ui::glyph_button(
                 "file-rename",
-                "\u{270E}",
+                rustyedit_ui::Icon::Edit,
                 "Rename photo (F2)",
                 theme.text_muted,
                 true,
@@ -966,7 +966,7 @@ impl Workspace {
             ))
             .child(rustyedit_ui::glyph_button(
                 "file-rotate-left",
-                "\u{27F2}",
+                rustyedit_ui::Icon::RotateLeft,
                 "Rotate left (\u{2318}[)",
                 theme.text_muted,
                 true,
@@ -975,7 +975,7 @@ impl Workspace {
             ))
             .child(rustyedit_ui::glyph_button(
                 "file-rotate-right",
-                "\u{27F3}",
+                rustyedit_ui::Icon::RotateRight,
                 "Rotate right (\u{2318}])",
                 theme.text_muted,
                 true,
@@ -984,7 +984,7 @@ impl Workspace {
             ))
             .child(rustyedit_ui::glyph_button(
                 "file-delete",
-                "\u{232B}",
+                rustyedit_ui::Icon::Trash,
                 "Remove from catalog (\u{232B})",
                 theme.text_muted,
                 true,

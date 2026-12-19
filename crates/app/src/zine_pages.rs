@@ -316,11 +316,11 @@ impl Workspace {
                     .flex_wrap()
                     .gap_1()
                     .child(
-                        button("zine-undo", "\u{21B6} Undo", "Undo the last change to the zine (\u{2318}Z)", false, !self.zine_ui.undo.is_empty())
+                        button("zine-undo", "Undo", "Undo the last change to the zine (\u{2318}Z)", false, !self.zine_ui.undo.is_empty())
                             .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| this.zine_undo(cx))),
                     )
                     .child(
-                        button("zine-redo", "\u{21B7} Redo", "Redo (\u{21E7}\u{2318}Z)", false, !self.zine_ui.redo.is_empty())
+                        button("zine-redo", "Redo", "Redo (\u{21E7}\u{2318}Z)", false, !self.zine_ui.redo.is_empty())
                             .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| this.zine_redo(cx))),
                     )
                     .child(
@@ -383,12 +383,15 @@ impl Workspace {
                 .hover(|el| el.border_color(theme.accent).bg(theme.surface_elevated))
                 .tooltip(rustyedit_ui::tip(hint, &theme))
                 .on_drag(drag, |drag, _offset, _window, cx| cx.new(|_| drag.clone()))
-                .child(
+                .child(if kind == NewItem::Text {
                     div()
                         .text_size(sp(rustyedit_ui::type_size::TITLE))
                         .text_color(theme.text)
-                        .child(if kind == NewItem::Text { "T" } else { "\u{25A2}" }),
-                )
+                        .child("T")
+                        .into_any_element()
+                } else {
+                    rustyedit_ui::icon(rustyedit_ui::Icon::SquareOutline, 18.0, theme.text).into_any_element()
+                })
                 .child(div().text_size(sp(rustyedit_ui::type_size::CAPTION)).text_color(theme.text_muted).child(label))
         };
         div()
@@ -1329,9 +1332,7 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_size(sp(rustyedit_ui::type_size::MICRO))
-                    .text_color(theme.accent)
-                    .child("\u{21BB}")
+                    .child(rustyedit_ui::icon(rustyedit_ui::Icon::RotateRight, 10.0, theme.accent))
                     .tooltip(rustyedit_ui::tip("Drag to turn", &theme))
                     .on_mouse_down(
                         MouseButton::Left,
@@ -2405,11 +2406,11 @@ impl Workspace {
                     .flex_wrap()
                     .gap_1()
                     .child(
-                        button("zine-undo", "\u{21B6} Undo", "Undo the last change to the zine (\u{2318}Z)", false)
+                        button("zine-undo", "Undo", "Undo the last change to the zine (\u{2318}Z)", false)
                             .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| this.zine_undo(cx))),
                     )
                     .child(
-                        button("zine-redo", "\u{21B7} Redo", "Redo (\u{21E7}\u{2318}Z)", false)
+                        button("zine-redo", "Redo", "Redo (\u{21E7}\u{2318}Z)", false)
                             .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| this.zine_redo(cx))),
                     )
                     .child(

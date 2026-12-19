@@ -24,7 +24,7 @@ mod tooltip;
 mod scale;
 mod tokens;
 
-pub use button::{chrome_button, chrome_bottom_tab, chrome_icon_button, chrome_tab, glyph_button};
+pub use button::{chrome_button, chrome_bottom_tab, chrome_icon_button, chrome_tab, glyph_button, Glyph};
 pub use controls::{mini_toggle_switch, stepper, toggle_switch};
 pub use cull_bar::{
     cull_bar, cull_button, cull_group, cull_nav_button, label_swatch, CULL_BAR_HEIGHT,

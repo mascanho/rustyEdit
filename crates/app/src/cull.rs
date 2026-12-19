@@ -416,8 +416,8 @@ impl Workspace {
             badges.push(cull_pill(&format!("Burst {pos} of {len}"), theme.text_muted, &theme));
         }
         let flag = match asset.flag {
-            Flag::Picked => ("\u{2691} Picked", theme.pick),
-            Flag::Rejected => ("\u{2715} Rejected", theme.reject),
+            Flag::Picked => ("Picked", theme.pick),
+            Flag::Rejected => ("Rejected", theme.reject),
             Flag::Unflagged => ("", theme.text_muted),
         };
         let stars = asset.rating.value();

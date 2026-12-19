@@ -244,9 +244,7 @@ impl Workspace {
                         .items_center()
                         .justify_center()
                         .bg(theme.danger)
-                        .text_color(gpui::white())
-                        .text_size(sp(rustyedit_ui::type_size::BODY))
-                        .child("\u{2326}"),
+                        .child(rustyedit_ui::icon(rustyedit_ui::Icon::MarkDelete, 12.0, gpui::white())),
                 )
             })
             .when(grid.hover_controls, |el| {
@@ -443,7 +441,7 @@ fn card_header(
                     el.child(small(theme.text_muted).child(format!("#{keyword_count}")))
                 })
                 .when(show.edited_mark && !asset.history.is_empty(), |el| {
-                    el.child(small(theme.accent).child("\u{270E}"))
+                    el.child(rustyedit_ui::icon(rustyedit_ui::Icon::Edit, 10.0, theme.accent))
                 })
                 .when_some(
                     theme.color_label(asset.color_label).filter(|_| show.label_dot),
@@ -525,8 +523,8 @@ fn minimal_badges(asset: &Asset, show: &GridInfo, theme: &Theme) -> Option<AnyEl
     }
     let flag = match flag {
         Flag::Unflagged => None,
-        Flag::Picked => Some(("\u{2691}", theme.pick)),
-        Flag::Rejected => Some(("\u{2715}", theme.reject)),
+        Flag::Picked => Some((rustyedit_ui::Icon::Flag, theme.pick)),
+        Flag::Rejected => Some((rustyedit_ui::Icon::Close, theme.reject)),
     };
     Some(
         div()
@@ -543,7 +541,7 @@ fn minimal_badges(asset: &Asset, show: &GridInfo, theme: &Theme) -> Option<AnyEl
             .bg(theme.background.opacity(0.8))
             .text_size(sp(rustyedit_ui::type_size::CAPTION))
             .when_some(flag, |el, (glyph, color)| {
-                el.child(div().text_color(color).child(glyph))
+                el.child(rustyedit_ui::icon(glyph, 10.0, color))
             })
             .when_some(label, |el, color| {
                 el.child(div().size(sp(7.0)).rounded_full().bg(color))
@@ -661,7 +659,7 @@ fn pair_badge(
 /// on the whole selection when the card is part of it.
 fn card_controls(asset_ix: usize, entity: &Entity<Workspace>, theme: &Theme) -> AnyElement {
     let button = |id: &'static str,
-                  glyph: &'static str,
+                  glyph: rustyedit_ui::Icon,
                   tip: &'static str,
                   color,
                   action: fn(&mut Workspace, &mut Context<Workspace>)| {
@@ -703,14 +701,14 @@ fn card_controls(asset_ix: usize, entity: &Entity<Workspace>, theme: &Theme) -> 
             pill()
                 .child(button(
                     "grid-pick",
-                    "\u{2691}",
+                    rustyedit_ui::Icon::Flag,
                     "Pick (P)",
                     theme.text,
                     |this, cx| this.apply_cull(CullOp::Flag(Flag::Picked), cx),
                 ))
                 .child(button(
                     "grid-reject",
-                    "\u{2715}",
+                    rustyedit_ui::Icon::Close,
                     "Reject (X)",
                     theme.text,
                     |this, cx| this.apply_cull(CullOp::Flag(Flag::Rejected), cx),
@@ -753,14 +751,14 @@ fn card_controls(asset_ix: usize, entity: &Entity<Workspace>, theme: &Theme) -> 
             pill()
                 .child(button(
                     "grid-rotate-left",
-                    "\u{21BA}",
+                    rustyedit_ui::Icon::RotateLeft,
                     "Rotate left (\u{2318}[)",
                     theme.text,
                     |this, cx| this.rotate_selected(-90.0, cx),
                 ))
                 .child(button(
                     "grid-rotate-right",
-                    "\u{21BB}",
+                    rustyedit_ui::Icon::RotateRight,
                     "Rotate right (\u{2318}])",
                     theme.text,
                     |this, cx| this.rotate_selected(90.0, cx),

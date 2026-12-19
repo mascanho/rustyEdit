@@ -231,24 +231,7 @@ impl Workspace {
             self.ensure_duplicates(cx);
             return;
         }
-        if matches!(
-            tool,
-            RailTool::Folders
-                | RailTool::History
-                | RailTool::Snapshots
-                | RailTool::Collections
-                | RailTool::Search
-                | RailTool::Filters
-                | RailTool::Presets
-                | RailTool::Frames
-                | RailTool::Keywords
-                | RailTool::Info
-                | RailTool::Details
-                | RailTool::Adjust
-        ) {
-            return; // Shown in the dock itself; nothing to announce.
-        }
-        self.status_message = Some(format!("{} \u{2014} coming soon", tool.label()).into());
+        // Every other tool shows its panel in the dock; nothing more to do.
     }
 }
 

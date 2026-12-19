@@ -220,7 +220,7 @@ impl Workspace {
             )
             .child(rustyedit_ui::glyph_button(
                 "settings-close",
-                "\u{2715}",
+                rustyedit_ui::Icon::Close,
                 "Close settings",
                 theme.text_muted,
                 true,

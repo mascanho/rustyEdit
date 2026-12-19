@@ -65,14 +65,14 @@ impl Workspace {
         let flag_button = |id: &'static str,
                            target: Flag,
                            label: &'static str,
-                           glyph: &'static str,
+                           glyph: rustyedit_ui::Icon,
                            key: &'static str,
                            color| {
             // Clicking the active flag clears it, like toggling in Lightroom.
             let entity = cx.entity();
             rustyedit_ui::cull_button(
                 id,
-                glyph,
+                rustyedit_ui::icon(glyph, 14.0, color),
                 label,
                 format!("{label} ({key})"),
                 color,
@@ -91,7 +91,7 @@ impl Workspace {
                     "cull-reject",
                     Flag::Rejected,
                     "Reject",
-                    "\u{2715}",
+                    rustyedit_ui::Icon::Close,
                     "X",
                     theme.text,
                 ),
@@ -99,7 +99,7 @@ impl Workspace {
                     "cull-pick",
                     Flag::Picked,
                     "Pick",
-                    "\u{2691}",
+                    rustyedit_ui::Icon::Flag,
                     "P",
                     theme.text,
                 ),
@@ -193,7 +193,7 @@ impl Workspace {
         right.push(
             rustyedit_ui::chrome_icon_button(
                 "cull-auto-advance",
-                "\u{23ED}",
+                rustyedit_ui::Icon::SkipForward,
                 Some("Auto-advance after flag or rating".into()),
                 self.settings.library.auto_advance,
                 &theme,

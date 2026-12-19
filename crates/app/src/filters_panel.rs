@@ -104,8 +104,21 @@ impl Workspace {
             return;
         }
         let selected = self.catalog.selected;
+        let before = self.catalog.visible_indices().to_vec();
+        let at = before.iter().position(|&ix| ix == selected);
         self.catalog.refresh();
         if self.catalog.selected != selected {
+            // The photo no longer matches the filters (editing it in
+            // Develop can do that): move to its nearest neighbour that
+            // still does, not back to the first photo.
+            if let Some(at) = at {
+                let still_shown = |ix: &&usize| self.catalog.visible_position(**ix).is_some();
+                let next = before[at..].iter().find(still_shown);
+                let previous = before[..at].iter().rev().find(still_shown);
+                if let Some(&ix) = next.or(previous) {
+                    self.catalog.select(ix);
+                }
+            }
             self.on_selection_changed(cx);
         }
     }
@@ -177,12 +190,7 @@ impl Workspace {
                 .text_xs()
                 .text_color(theme.text)
                 .cursor_pointer()
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .text_color(theme.accent)
-                        .child("\u{2315}"),
-                )
+                .child(rustyedit_ui::icon(rustyedit_ui::Icon::Search, 12.0, theme.accent))
                 .child(
                     div()
                         .min_w(sp(0.0))
@@ -192,7 +200,7 @@ impl Workspace {
                 )
                 .child(rustyedit_ui::glyph_button(
                     "search-chip-clear",
-                    "\u{2715}",
+                    rustyedit_ui::Icon::Close,
                     "Clear search",
                     theme.text_muted,
                     true,
@@ -282,7 +290,7 @@ impl Workspace {
                 })
                 .child(rustyedit_ui::glyph_button(
                     "search-clear",
-                    "\u{2715}",
+                    rustyedit_ui::Icon::Close,
                     "Clear search",
                     theme.text_muted,
                     !query.is_empty(),

@@ -867,11 +867,7 @@ impl Workspace {
         } else if self.wants_live_preview() {
             self.load_source_image(cx);
         }
-        if let Some(pos) = self.catalog.visible_position(self.catalog.selected) {
-            let row = pos / self.grid_columns();
-            self.grid_scroll
-                .scroll_to_item(row, gpui::ScrollStrategy::Center);
-        }
+        self.scroll_grid_to_selected();
         self.reveal_in_filmstrip(self.catalog.selected);
         self.request_histogram(cx);
         self.request_loupe(cx);
@@ -942,7 +938,21 @@ impl Workspace {
         }
         self.mode = Mode::Library;
         self.refresh_filtered_view(cx);
+        // Back on the photo that was being edited, not wherever the grid
+        // was last scrolled to.
+        self.scroll_grid_to_selected();
         cx.notify();
+    }
+
+    /// Scrolls the Library grid so the selected photo is in the middle of
+    /// it. The grid isn't drawn outside the Library, so this is also called
+    /// on coming back to it: the scroll happens the next time it's laid out.
+    pub(crate) fn scroll_grid_to_selected(&self) {
+        if let Some(pos) = self.catalog.visible_position(self.catalog.selected) {
+            let row = pos / self.grid_columns();
+            self.grid_scroll
+                .scroll_to_item(row, gpui::ScrollStrategy::Center);
+        }
     }
 
     /// L: in the Library's grid, opens the selected photo in the loupe; in
@@ -1212,7 +1222,11 @@ impl Workspace {
                         el.text_color(theme.text_muted)
                             .hover(|el| el.bg(theme.surface_elevated).text_color(theme.text))
                     })
-                    .child("\u{2699}")
+                    .child(rustyedit_ui::icon(
+                        rustyedit_ui::Icon::Settings,
+                        16.0,
+                        if selected { theme.text } else { theme.text_muted },
+                    ))
                     .tooltip(rustyedit_ui::tip("Settings (\u{2318},)", &theme))
                     .on_click(cx.listener(Self::click_settings))
                     .into_any_element()

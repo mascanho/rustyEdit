@@ -32,7 +32,7 @@ impl Workspace {
             )
             .child(rustyedit_ui::glyph_button(
                 "album-new",
-                "+",
+                rustyedit_ui::Icon::Plus,
                 "New album",
                 theme.text_muted,
                 true,
@@ -127,7 +127,7 @@ impl Workspace {
                 )
                 .child(rustyedit_ui::glyph_button(
                     "smart-new",
-                    "+",
+                    rustyedit_ui::Icon::Plus,
                     "Save the current filters as a smart collection",
                     theme.text_muted,
                     true,
@@ -220,11 +220,8 @@ impl Workspace {
                     .hover(|el| el.bg(theme.surface_elevated).text_color(theme.text))
             })
             .child(
-                div()
-                    .flex_shrink_0()
-                    .text_size(sp(rustyedit_ui::type_size::BODY))
-                    .text_color(theme.accent)
-                    .child("\u{2699}"),
+                // A smart collection is a saved set of filters.
+                rustyedit_ui::icon(rustyedit_ui::Icon::Filter, 12.0, theme.accent),
             )
             .child(div().flex_1().min_w(sp(0.0)).overflow_hidden().child(name))
             .child(
@@ -235,7 +232,7 @@ impl Workspace {
             )
             .child(rustyedit_ui::glyph_button(
                 SharedString::from(format!("smart-delete-{id}")),
-                "\u{2715}",
+                rustyedit_ui::Icon::Close,
                 "Delete smart collection",
                 theme.text_muted,
                 true,
@@ -266,7 +263,7 @@ impl Workspace {
             if let Some(is_member) = membership {
                 actions = actions.child(rustyedit_ui::glyph_button(
                     SharedString::from(format!("album-toggle-{album_id}")),
-                    if is_member { "\u{2713}" } else { "+" },
+                    if is_member { rustyedit_ui::Icon::Check } else { rustyedit_ui::Icon::Plus },
                     if is_member {
                         "Remove selected photo"
                     } else {
@@ -282,7 +279,7 @@ impl Workspace {
             }
             actions = actions.child(rustyedit_ui::glyph_button(
                 SharedString::from(format!("album-delete-{album_id}")),
-                "\u{2715}",
+                rustyedit_ui::Icon::Close,
                 "Delete album",
                 theme.text_muted,
                 true,

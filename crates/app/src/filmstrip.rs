@@ -185,11 +185,15 @@ impl Workspace {
                             })),
                     )
                     // Points the way the strip will move when clicked.
-                    .child(if self.filmstrip_collapsed != at_top {
-                        "\u{25B4}"
-                    } else {
-                        "\u{25BE}"
-                    }),
+                    .child(rustyedit_ui::icon(
+                        if self.filmstrip_collapsed != at_top {
+                            rustyedit_ui::Icon::ChevronUp
+                        } else {
+                            rustyedit_ui::Icon::ChevronDown
+                        },
+                        10.0,
+                        look.chrome_text,
+                    )),
             )
             .on_click(cx.listener(|this, _, _window, cx| {
                 this.filmstrip_collapsed = !this.filmstrip_collapsed;

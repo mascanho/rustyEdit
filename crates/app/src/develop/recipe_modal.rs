@@ -125,7 +125,7 @@ impl Workspace {
             )
             .child(rustyedit_ui::glyph_button(
                 "recipe-close",
-                "\u{2715}",
+                rustyedit_ui::Icon::Close,
                 "Close",
                 theme.text_muted,
                 true,
@@ -718,7 +718,7 @@ fn stepper_row(
     dec: fn(&mut FujiRecipe),
     inc: fn(&mut FujiRecipe),
 ) -> AnyElement {
-    let step = |suffix: &'static str, glyph: &'static str, change: fn(&mut FujiRecipe)| {
+    let step = |suffix: &'static str, glyph: rustyedit_ui::Icon, change: fn(&mut FujiRecipe)| {
         let entity = entity.clone();
         rustyedit_ui::chrome_button(
             SharedString::from(format!("{id}-{suffix}")),
@@ -748,7 +748,7 @@ fn stepper_row(
                 .flex_row()
                 .items_center()
                 .gap_1()
-                .child(step("dec", "\u{2212}", dec))
+                .child(step("dec", rustyedit_ui::Icon::Minus, dec))
                 .child(
                     div()
                         .w(sp(64.0))
@@ -757,7 +757,7 @@ fn stepper_row(
                         .text_color(theme.text)
                         .child(value),
                 )
-                .child(step("inc", "+", inc)),
+                .child(step("inc", rustyedit_ui::Icon::Plus, inc)),
         )
         .into_any_element()
 }

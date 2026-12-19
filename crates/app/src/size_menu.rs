@@ -8,17 +8,38 @@ use rustyedit_core::{
     settings::{LoupeBackground, GRID_CARD_MAX, GRID_CARD_MIN, GRID_CARD_STEP},
     FilterMode, RatingFilter, SortKey, SortOrder,
 };
-use rustyedit_ui::{CULL_BAR_HEIGHT, STATUS_BAR_HEIGHT};
+use rustyedit_ui::{icon, Glyph, Icon, CULL_BAR_HEIGHT, STATUS_BAR_HEIGHT};
 
 use crate::workspace::{LibraryView, Workspace};
 
-fn filter_glyph(mode: FilterMode) -> &'static str {
+fn filter_icon(mode: FilterMode) -> Icon {
     match mode {
-        FilterMode::All => "\u{25A6}",
-        FilterMode::Picked => "\u{2691}",
-        FilterMode::Rejected => "\u{2715}",
-        FilterMode::Unflagged => "\u{25CB}",
+        FilterMode::All => Icon::Grid,
+        FilterMode::Picked => Icon::Flag,
+        FilterMode::Rejected => Icon::Close,
+        FilterMode::Unflagged => Icon::Minus,
     }
+}
+
+/// The tick beside a menu's current choice (or the space for one).
+fn check_mark(on: bool, color: gpui::Hsla) -> AnyElement {
+    div()
+        .w(sp(12.0))
+        .flex()
+        .items_center()
+        .children(on.then(|| icon(Icon::Check, 11.0, color)))
+        .into_any_element()
+}
+
+/// A menu row's leading icon, centred in its column.
+fn row_icon(glyph: AnyElement) -> AnyElement {
+    div()
+        .w(sp(16.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(glyph)
+        .into_any_element()
 }
 
 const MENU_WIDTH: f32 = 188.0;
@@ -32,13 +53,13 @@ pub enum BottomMenu {
     Sort,
 }
 
-/// Card-size presets for the grid, smallest to largest. The glyphs fill in
-/// as the size grows.
-const GRID_PRESETS: [(&str, &str, u32); 4] = [
-    ("\u{25AB}", "Small", 120),
-    ("\u{25AA}", "Medium", 180),
-    ("\u{25FC}", "Large", 260),
-    ("\u{25A0}", "Extra large", 360),
+/// Card-size presets for the grid, smallest to largest, with the size of
+/// the square drawn beside each (it grows with the size).
+const GRID_PRESETS: [(f32, &str, u32); 4] = [
+    (7.0, "Small", 120),
+    (9.0, "Medium", 180),
+    (11.0, "Large", 260),
+    (13.0, "Extra large", 360),
 ];
 
 impl Workspace {
@@ -50,7 +71,10 @@ impl Workspace {
         };
         rustyedit_ui::chrome_icon_button(
             "size-menu-button",
-            "\u{25A3}",
+            match self.library_view {
+                LibraryView::Grid => Icon::Grid,
+                _ => Icon::ZoomIn,
+            },
             Some(tooltip.into()),
             self.bottom_menu == Some(BottomMenu::Size),
             &self.theme,
@@ -104,7 +128,7 @@ impl Workspace {
     pub(crate) fn render_background_button(&self, cx: &mut Context<Self>) -> AnyElement {
         rustyedit_ui::chrome_icon_button(
             "background-menu-button",
-            "\u{25D0}",
+            Icon::Backdrop,
             Some("Background (B)".into()),
             self.bottom_menu == Some(BottomMenu::Background),
             &self.theme,
@@ -133,7 +157,7 @@ impl Workspace {
     pub(crate) fn render_filter_button(&self, cx: &mut Context<Self>) -> AnyElement {
         let filter = self.catalog.filter();
         let rating = self.catalog.rating_filter();
-        let mut label = format!("{} {}", filter_glyph(filter), filter.label());
+        let mut label = filter.label().to_string();
         if rating != RatingFilter::Any {
             label.push_str(&format!(" \u{00B7} {}", rating.label()));
         }
@@ -144,7 +168,7 @@ impl Workspace {
         }
         rustyedit_ui::chrome_icon_button(
             "filter-menu-button",
-            format!("{label} \u{25BE}"),
+            (filter_icon(filter), format!("{label} \u{25BE}")),
             Some("Filter photos (F cycles flags)".into()),
             self.bottom_menu == Some(BottomMenu::Filter)
                 || filter != FilterMode::All
@@ -195,13 +219,7 @@ impl Workspace {
                     el.text_color(theme.text_muted)
                         .hover(|el| el.bg(theme.surface).text_color(theme.text))
                 })
-                .child(
-                    div()
-                        .w(sp(16.0))
-                        .text_center()
-                        .text_color(color)
-                        .child(filter_glyph(mode)),
-                )
+                .child(row_icon(icon(filter_icon(mode), 12.0, color).into_any_element()))
                 .child(div().flex_1().child(mode.label()))
                 .child(
                     div()
@@ -209,12 +227,7 @@ impl Workspace {
                         .text_color(theme.text_faint)
                         .child(count.to_string()),
                 )
-                .child(
-                    div()
-                        .w(sp(12.0))
-                        .text_xs()
-                        .child(if active { "\u{2713}" } else { "" }),
-                )
+                .child(check_mark(active, theme.text))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
                     this.bottom_menu = None;
                     this.catalog.set_filter(mode);
@@ -272,17 +285,14 @@ impl Workspace {
                         el.text_color(theme.text_muted)
                             .hover(|el| el.bg(theme.surface).text_color(theme.text))
                     })
-                    .child(
-                        div()
-                            .w(sp(16.0))
-                            .text_center()
-                            .text_color(theme.star)
-                            .child(if option == RatingFilter::Any {
-                                "\u{2606}"
-                            } else {
-                                "\u{2605}"
-                            }),
-                    )
+                    .child(row_icon(
+                        icon(
+                            if option == RatingFilter::Any { Icon::Star } else { Icon::StarFilled },
+                            12.0,
+                            theme.star,
+                        )
+                        .into_any_element(),
+                    ))
                     .child(div().flex_1().child(option.label()))
                     .child(
                         div()
@@ -290,12 +300,7 @@ impl Workspace {
                             .text_color(theme.text_faint)
                             .child(count.to_string()),
                     )
-                    .child(
-                        div()
-                            .w(sp(12.0))
-                            .text_xs()
-                            .child(if active { "\u{2713}" } else { "" }),
-                    )
+                    .child(check_mark(active, theme.text))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
                         this.bottom_menu = None;
                         this.catalog.set_rating_filter(option);
@@ -319,7 +324,7 @@ impl Workspace {
                 .text_sm()
                 .text_color(theme.accent)
                 .hover(|el| el.bg(theme.surface))
-                .child(div().w(sp(16.0)).text_center().child("\u{2630}"))
+                .child(row_icon(icon(Icon::Filter, 12.0, theme.accent).into_any_element()))
                 .child(div().flex_1().child("More filters\u{2026}"))
                 .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
                     this.bottom_menu = None;
@@ -333,24 +338,22 @@ impl Workspace {
     pub(crate) fn render_sort_button(&self, cx: &mut Context<Self>) -> AnyElement {
         let order = self.catalog.sort();
         let default = order == SortOrder::default();
+        let label: Glyph = if default {
+            Icon::Sort.into()
+        } else {
+            (
+                Icon::Sort,
+                format!(
+                    "{} {}",
+                    order.key.label(),
+                    if order.descending { "\u{2193}" } else { "\u{2191}" }
+                ),
+            )
+                .into()
+        };
         rustyedit_ui::chrome_icon_button(
             "sort-menu-button",
-            format!(
-                "\u{21C5}{}",
-                if default {
-                    String::new()
-                } else {
-                    format!(
-                        " {} {}",
-                        order.key.label(),
-                        if order.descending {
-                            "\u{2193}"
-                        } else {
-                            "\u{2191}"
-                        }
-                    )
-                }
-            ),
+            label,
             Some("Sort photos".into()),
             self.bottom_menu == Some(BottomMenu::Sort) || !default,
             &self.theme,
@@ -386,7 +389,7 @@ impl Workspace {
     fn sort_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let theme = self.theme;
         let current = self.catalog.sort();
-        let row = |id: String, icon: &'static str, label: &'static str, active: bool| {
+        let row = |id: String, glyph: Glyph, label: &'static str, active: bool| {
             div()
                 .id(SharedString::from(id))
                 .flex()
@@ -405,29 +408,24 @@ impl Workspace {
                     el.text_color(theme.text_muted)
                         .hover(|el| el.bg(theme.surface).text_color(theme.text))
                 })
-                .child(div().w(sp(16.0)).text_center().child(icon))
+                .child(row_icon(glyph.render(12.0, theme.text_muted)))
                 .child(div().flex_1().child(label))
-                .child(
-                    div()
-                        .w(sp(12.0))
-                        .text_xs()
-                        .child(if active { "\u{2713}" } else { "" }),
-                )
+                .child(check_mark(active, theme.text))
         };
 
         let mut rows: Vec<AnyElement> = SortKey::ALL
             .into_iter()
             .map(|key| {
-                let icon = match key {
-                    SortKey::Folder => "\u{25A4}",
-                    SortKey::FileName => "Aa",
-                    SortKey::CaptureDate => "\u{25F7}",
-                    SortKey::Rating => "\u{2605}",
-                    SortKey::Flag => "\u{2691}",
+                let glyph: Glyph = match key {
+                    SortKey::Folder => Icon::Folder.into(),
+                    SortKey::FileName => "Aa".into(),
+                    SortKey::CaptureDate => Icon::Clock.into(),
+                    SortKey::Rating => Icon::StarFilled.into(),
+                    SortKey::Flag => Icon::Flag.into(),
                 };
                 row(
                     format!("sort-{}", key.label()),
-                    icon,
+                    glyph,
                     key.label(),
                     key == current.key,
                 )
@@ -454,14 +452,14 @@ impl Workspace {
                 .child("ORDER")
                 .into_any_element(),
         );
-        for (label, icon, descending) in [
-            ("Ascending", "\u{2191}", false),
-            ("Descending", "\u{2193}", true),
+        for (label, arrow, descending) in [
+            ("Ascending", Icon::ArrowUp, false),
+            ("Descending", Icon::ArrowDown, true),
         ] {
             rows.push(
                 row(
                     format!("sort-dir-{label}"),
-                    icon,
+                    arrow.into(),
                     label,
                     current.descending == descending,
                 )
@@ -517,12 +515,7 @@ impl Workspace {
                             .border_color(theme.border),
                     )
                     .child(div().flex_1().child(option.label()))
-                    .child(
-                        div()
-                            .w(sp(12.0))
-                            .text_xs()
-                            .child(if active { "\u{2713}" } else { "" }),
-                    )
+                    .child(check_mark(active, theme.text))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
                         this.bottom_menu = None;
                         this.update_settings(|s| s.library.loupe_background = option, cx);
@@ -535,7 +528,7 @@ impl Workspace {
     fn size_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let theme = self.theme;
 
-        let row = |id: SharedString, icon: &'static str, label: String, active: bool| {
+        let row = |id: SharedString, glyph: AnyElement, label: String, active: bool| {
             div()
                 .id(id)
                 .flex()
@@ -554,33 +547,31 @@ impl Workspace {
                     el.text_color(theme.text_muted)
                         .hover(|el| el.bg(theme.surface).text_color(theme.text))
                 })
-                .child(div().w(sp(16.0)).text_center().child(icon))
+                .child(row_icon(glyph))
                 .child(div().flex_1().child(label))
         };
-        let check = |on: bool| {
-            div()
-                .w(sp(12.0))
-                .text_xs()
-                .child(if on { "\u{2713}" } else { "" })
-        };
+        let check = |on: bool| check_mark(on, theme.text);
+        // A square whose size shows the size it picks.
+        let square = |size: f32| icon(Icon::Square, size, theme.text_muted).into_any_element();
 
         let mut rows: Vec<AnyElement> = Vec::new();
         match self.library_view {
             LibraryView::Loupe => {
-                let mut options: Vec<(&'static str, String, Option<f32>)> =
-                    vec![("\u{25FB}", "Fit".into(), None)];
-                for (icon, step) in ["\u{25AB}", "\u{25AA}", "\u{25A0}"]
-                    .into_iter()
-                    .zip(crate::compare::ZOOM_STEPS)
-                {
-                    options.push((icon, format!("{}%", (step * 100.0) as u32), Some(step)));
+                let mut options: Vec<(Option<f32>, String, Option<f32>)> =
+                    vec![(None, "Fit".into(), None)];
+                for (side, step) in [8.0, 10.5, 13.0].into_iter().zip(crate::compare::ZOOM_STEPS) {
+                    options.push((Some(side), format!("{}%", (step * 100.0) as u32), Some(step)));
                 }
-                for (icon, label, zoom) in options {
+                for (side, label, zoom) in options {
+                    let glyph = match side {
+                        Some(side) => square(side),
+                        None => icon(Icon::SquareOutline, 13.0, theme.text_muted).into_any_element(),
+                    };
                     let active = self.loupe_zoom == zoom;
                     rows.push(
                         row(
                             SharedString::from(format!("size-zoom-{label}")),
-                            icon,
+                            glyph,
                             label,
                             active,
                         )
@@ -600,12 +591,12 @@ impl Workspace {
                     .iter()
                     .min_by_key(|(_, _, size)| size.abs_diff(current))
                     .map(|(_, _, size)| *size);
-                for (icon, label, size) in GRID_PRESETS {
+                for (side, label, size) in GRID_PRESETS {
                     let active = nearest == Some(size) && current.abs_diff(size) < GRID_CARD_STEP;
                     rows.push(
                         row(
                             SharedString::from(format!("size-grid-{label}")),
-                            icon,
+                            square(side),
                             format!("{label} \u{00B7} {size}"),
                             active,
                         )
@@ -618,17 +609,17 @@ impl Workspace {
                     );
                 }
                 // Fine adjustment keeps the menu open so it can be repeated.
-                for (id, icon, label, delta) in [
-                    (
-                        "size-grid-smaller",
-                        "\u{2212}",
-                        "Smaller",
-                        -(GRID_CARD_STEP as i32),
-                    ),
-                    ("size-grid-larger", "+", "Larger", GRID_CARD_STEP as i32),
+                for (id, glyph, label, delta) in [
+                    ("size-grid-smaller", Icon::Minus, "Smaller", -(GRID_CARD_STEP as i32)),
+                    ("size-grid-larger", Icon::Plus, "Larger", GRID_CARD_STEP as i32),
                 ] {
                     rows.push(
-                        row(id.into(), icon, label.to_string(), false)
+                        row(
+                            id.into(),
+                            icon(glyph, 12.0, theme.text_muted).into_any_element(),
+                            label.to_string(),
+                            false,
+                        )
                             .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
                                 let size = (this.settings.library.grid_card_size as i32 + delta)
                                     .clamp(GRID_CARD_MIN as i32, GRID_CARD_MAX as i32)

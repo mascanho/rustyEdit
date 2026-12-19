@@ -1,14 +1,75 @@
 use crate::sp;
-use gpui::{div, prelude::*, App, ClickEvent, Div, ElementId, SharedString, Stateful, Window};
+use gpui::{
+    div, prelude::*, AnyElement, App, ClickEvent, Div, ElementId, Hsla, SharedString, Stateful,
+    Window,
+};
 
-use crate::theme::Theme;
+use crate::{icons::Icon, theme::Theme};
+
+/// What a button shows: text, one of the drawn icons, or an icon with text
+/// after it. Icons are drawn (see `icons`) rather than Unicode symbols,
+/// which depend on whichever fallback font has them: some come out as
+/// colour emoji, at odd sizes, or as empty boxes.
+pub enum Glyph {
+    Text(SharedString),
+    Icon(Icon),
+    IconText(Icon, SharedString),
+}
+
+impl From<Icon> for Glyph {
+    fn from(icon: Icon) -> Self {
+        Glyph::Icon(icon)
+    }
+}
+
+impl From<&str> for Glyph {
+    fn from(text: &str) -> Self {
+        Glyph::Text(SharedString::from(text.to_string()))
+    }
+}
+
+impl From<String> for Glyph {
+    fn from(text: String) -> Self {
+        Glyph::Text(text.into())
+    }
+}
+
+impl From<SharedString> for Glyph {
+    fn from(text: SharedString) -> Self {
+        Glyph::Text(text)
+    }
+}
+
+impl<T: Into<SharedString>> From<(Icon, T)> for Glyph {
+    fn from((icon, text): (Icon, T)) -> Self {
+        Glyph::IconText(icon, text.into())
+    }
+}
+
+impl Glyph {
+    /// The glyph as an element, its icon `size` points square in `color`
+    /// (text takes the colour it's given by its parent).
+    pub fn render(self, size: f32, color: Hsla) -> AnyElement {
+        match self {
+            Glyph::Text(text) => text.into_any_element(),
+            Glyph::Icon(icon) => crate::icons::icon(icon, size, color).into_any_element(),
+            Glyph::IconText(icon, text) => div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .child(crate::icons::icon(icon, size, color))
+                .child(text)
+                .into_any_element(),
+        }
+    }
+}
 
 /// A small, chrome-style text/icon button used in the title bar and status
-/// bar (import, grid/loupe toggle, mode switch, etc). Deliberately plain —
-/// no icon font is bundled, so labels are short text or a unicode glyph.
+/// bar (import, grid/loupe toggle, mode switch, etc).
 pub fn chrome_button(
     id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
+    label: impl Into<Glyph>,
     selected: bool,
     theme: &Theme,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -20,7 +81,7 @@ pub fn chrome_button(
 /// switch): rounded only along the top, so it reads as a tab on the bar.
 pub fn chrome_tab(
     id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
+    label: impl Into<Glyph>,
     selected: bool,
     theme: &Theme,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -32,7 +93,7 @@ pub fn chrome_tab(
 /// Grid switch): rounded only along the bottom.
 pub fn chrome_bottom_tab(
     id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
+    label: impl Into<Glyph>,
     selected: bool,
     theme: &Theme,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -40,10 +101,10 @@ pub fn chrome_bottom_tab(
     chrome_base(id, label, None, selected, theme, on_click).rounded_b_md()
 }
 
-/// A chrome button for a glyph with no text label, so it carries a tooltip.
+/// A chrome button for an icon with no text label, so it carries a tooltip.
 pub fn chrome_icon_button(
     id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
+    label: impl Into<Glyph>,
     tooltip: Option<SharedString>,
     selected: bool,
     theme: &Theme,
@@ -54,7 +115,7 @@ pub fn chrome_icon_button(
 
 fn chrome_base(
     id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
+    label: impl Into<Glyph>,
     tooltip: Option<SharedString>,
     selected: bool,
     theme: &Theme,
@@ -77,7 +138,10 @@ fn chrome_base(
             el.text_color(theme.text_muted)
                 .hover(|el| el.bg(theme.surface_elevated).text_color(theme.text))
         })
-        .child(label.into())
+        .child(label.into().render(
+            14.0,
+            if selected { theme.text } else { theme.text_muted },
+        ))
         .when_some(tooltip, |el, text| {
             el.tooltip(crate::tooltip::tip(text, &theme))
         })
@@ -88,7 +152,7 @@ fn chrome_base(
 /// comfortably in the thin bottom status bar.
 pub fn glyph_button(
     id: impl Into<ElementId>,
-    glyph: impl Into<SharedString>,
+    glyph: impl Into<Glyph>,
     tooltip: impl Into<SharedString>,
     color: gpui::Hsla,
     active: bool,
@@ -105,7 +169,7 @@ pub fn glyph_button(
         .cursor_pointer()
         .text_color(if active { color } else { theme.text_faint })
         .hover(|el| el.bg(theme.surface_elevated))
-        .child(glyph.into())
+        .child(glyph.into().render(12.0, if active { color } else { theme.text_faint }))
         .tooltip(crate::tooltip::tip(tooltip, &theme))
         .on_click(on_click)
 }

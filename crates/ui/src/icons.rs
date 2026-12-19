@@ -133,6 +133,28 @@ pub enum Icon {
     /// Arrows: bring forward / send back.
     ArrowUp,
     ArrowDown,
+    /// A gear: settings.
+    Settings,
+    /// Circular arrows: rotate a quarter turn left / right.
+    RotateLeft,
+    RotateRight,
+    /// An arrow leaving a box: show in Finder / Explorer.
+    Reveal,
+    /// Play-to-the-bar: move on to the next photo.
+    SkipForward,
+    /// A half-filled disc: the backdrop's shade.
+    Backdrop,
+    /// Arrows up and down: sort order.
+    Sort,
+    /// Hooked arrows: undo / redo.
+    Undo,
+    Redo,
+    /// A clock face: capture time.
+    Clock,
+    /// A filled / an outlined square: sizes (drawn at different sizes),
+    /// and fit.
+    Square,
+    SquareOutline,
 }
 
 /// The two circles the mask-combining icons are drawn from: centres, the
@@ -666,6 +688,67 @@ fn paint_icon(window: &mut Window, bounds: Bounds<Pixels>, icon: Icon, color: Hs
             pen.line(&[(8.0, 2.5), (8.0, 13.0)]);
             pen.line(&[(4.0, 9.0), (8.0, 13.0), (12.0, 9.0)]);
         }
+        Icon::Settings => {
+            // Eight teeth around a ring, and the hole in the middle.
+            let mut teeth = Vec::new();
+            for k in 0..8 {
+                let a = k as f32 * 45.0;
+                for (offset, r) in [(-16.5f32, 5.0f32), (-9.0, 6.8), (9.0, 6.8), (16.5, 5.0)] {
+                    let (s, c) = (a + offset).to_radians().sin_cos();
+                    teeth.push((8.0 + r * c, 8.0 + r * s));
+                }
+            }
+            pen.shape(&teeth);
+            pen.circle(8.0, 8.0, 2.2);
+        }
+        Icon::RotateLeft => {
+            pen.arc(8.5, 8.5, 5.0, 200.0, 470.0);
+            pen.line(&[(1.6, 4.6), (3.8, 7.0), (6.4, 5.3)]);
+        }
+        Icon::RotateRight => {
+            pen.arc(7.5, 8.5, 5.0, 70.0, 340.0);
+            pen.line(&[(14.4, 4.6), (12.2, 7.0), (9.6, 5.3)]);
+        }
+        Icon::Reveal => {
+            pen.line(&[(9.0, 2.5), (2.5, 2.5), (2.5, 13.5), (13.5, 13.5), (13.5, 7.0)]);
+            pen.line(&[(7.0, 9.0), (14.0, 2.0)]);
+            pen.line(&[(9.5, 2.0), (14.0, 2.0), (14.0, 6.5)]);
+        }
+        Icon::SkipForward => {
+            pen.solid(&[(2.5, 3.0), (10.5, 8.0), (2.5, 13.0)]);
+            pen.solid(&[(11.5, 3.0), (13.5, 3.0), (13.5, 13.0), (11.5, 13.0)]);
+        }
+        Icon::Backdrop => {
+            pen.circle(8.0, 8.0, 6.0);
+            let half = pen.arc_path(8.0, 8.0, 6.0, 90.0, 270.0);
+            pen.solid(&half);
+        }
+        Icon::Sort => {
+            pen.line(&[(5.0, 13.5), (5.0, 2.5)]);
+            pen.line(&[(2.2, 5.3), (5.0, 2.5), (7.8, 5.3)]);
+            pen.line(&[(11.0, 2.5), (11.0, 13.5)]);
+            pen.line(&[(8.2, 10.7), (11.0, 13.5), (13.8, 10.7)]);
+        }
+        Icon::Undo => {
+            let mut hook = pen.arc_path(9.0, 10.0, 4.5, -90.0, 90.0);
+            hook.push((4.0, 14.5));
+            pen.line(&hook);
+            pen.line(&[(4.0, 5.5), (8.5, 5.5)]);
+            pen.line(&[(6.5, 2.8), (3.8, 5.5), (6.5, 8.2)]);
+        }
+        Icon::Redo => {
+            let mut hook = vec![(12.0, 14.5)];
+            hook.extend(pen.arc_path(7.0, 10.0, 4.5, 90.0, 270.0));
+            pen.line(&hook);
+            pen.line(&[(7.5, 5.5), (12.0, 5.5)]);
+            pen.line(&[(9.5, 2.8), (12.2, 5.5), (9.5, 8.2)]);
+        }
+        Icon::Clock => {
+            pen.circle(8.0, 8.0, 6.2);
+            pen.line(&[(8.0, 4.2), (8.0, 8.0), (10.8, 9.8)]);
+        }
+        Icon::Square => pen.solid(&[(2.0, 2.0), (14.0, 2.0), (14.0, 14.0), (2.0, 14.0)]),
+        Icon::SquareOutline => pen.shape(&[(2.5, 2.5), (13.5, 2.5), (13.5, 13.5), (2.5, 13.5)]),
     }
     pen.paint(window, color);
 }

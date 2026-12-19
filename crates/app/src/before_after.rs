@@ -318,10 +318,9 @@ impl Workspace {
             .justify_center()
             .cursor_ew_resize()
             .bg(gpui::white())
-            .text_color(gpui::black())
-            .text_size(sp(rustyedit_ui::type_size::BODY))
             .shadow_md()
-            .child("\u{25C2}\u{25B8}")
+            .child(rustyedit_ui::icon(rustyedit_ui::Icon::ChevronLeft, 10.0, gpui::black()))
+            .child(rustyedit_ui::icon(rustyedit_ui::Icon::ChevronRight, 10.0, gpui::black()))
             .on_mouse_down(MouseButton::Left, |_, _w, cx| cx.stop_propagation())
             .on_drag(BaDrag, |_, _, _, cx| cx.new(|_| DragGhost))
             .on_drag_move(

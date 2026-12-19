@@ -411,7 +411,7 @@ impl Workspace {
             .gap_1()
             .child(rustyedit_ui::glyph_button(
                 "library-flag-pick",
-                "\u{2691}",
+                rustyedit_ui::Icon::Flag,
                 "Pick (P)",
                 theme.pick,
                 asset.flag == Flag::Picked,
@@ -422,7 +422,7 @@ impl Workspace {
             ))
             .child(rustyedit_ui::glyph_button(
                 "library-flag-reject",
-                "\u{2715}",
+                rustyedit_ui::Icon::Close,
                 "Reject (X)",
                 theme.reject,
                 asset.flag == Flag::Rejected,
@@ -485,7 +485,7 @@ impl Workspace {
                     "Delete",
                     rustyedit_ui::glyph_button(
                         "library-mark-delete",
-                        "\u{2326}",
+                        rustyedit_ui::Icon::MarkDelete,
                         "Mark for deletion from disk (asks before deleting)",
                         theme.danger,
                         asset.marked_delete,
