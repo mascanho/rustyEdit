@@ -3,17 +3,18 @@
 //! the editing panel can give its whole height to the selected mask's
 //! settings. From top to bottom:
 //!
-//! - the tools that make a mask, as icon tiles (by hand: Linear, Radial,
-//!   Brush, Range; found by a model: Subject, Sky, Background; and the
-//!   Blur background shortcut);
+//! - a header with Done, which puts the mask tools away and goes back to
+//!   the adjustments;
+//! - Add a mask: the tools as icon tiles (by hand: Linear, Radial, Brush,
+//!   Range; found by a model: Subject, Sky, Background; and the Blur
+//!   background shortcut), with what to do next once one is picked;
 //! - the layers, front-most first: each with a thumbnail of the photo with
 //!   its mask painted on, its name and an eye; a mask's parts sit indented
-//!   under it, marked with how they join (add, subtract, intersect).
-//!   Hovering a layer paints its mask over the photo;
-//! - the selected layer's actions: reorder, duplicate, delete, and join a
-//!   new part to it;
-//! - how masks show: the overlay, its colour, and a before / after of the
-//!   selected mask.
+//!   under it, marked with how they join. Hovering a layer paints its mask
+//!   over the photo. The selected mask's card ends in its actions: join a
+//!   part (add, subtract, intersect), reorder, duplicate, delete;
+//! - pinned at the bottom: the overlay (and its colour) and a before /
+//!   after of the selected mask.
 
 use gpui::{
     div, img, prelude::*, px, AnyElement, ClickEvent, Context, ImageSource, ObjectFit,
@@ -54,42 +55,68 @@ impl Workspace {
             .flex_row()
             .items_center()
             .gap_1p5()
-            .px_2()
-            .h(sp(30.0))
+            .pl_2()
+            .pr_1p5()
+            .h(sp(34.0))
             .border_b_1()
             .border_color(theme.border_subtle)
-            .child(rustyedit_ui::icon(Icon::Layers, 14.0, theme.text_muted))
+            .child(rustyedit_ui::icon(Icon::Masks, 14.0, theme.text_muted))
+            .child(
+                div()
+                    .text_size(sp(rustyedit_ui::type_size::BODY))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(theme.text)
+                    .child("Masks"),
+            )
             .child(
                 div()
                     .flex_1()
                     .text_size(sp(rustyedit_ui::type_size::CAPTION))
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .text_color(theme.text_muted)
-                    .child("MASKS"),
+                    .text_color(if count >= MAX_GRADIENTS { theme.danger } else { theme.text_faint })
+                    .when(count > 0, |el| el.child(format!("{count}/{MAX_GRADIENTS}"))),
             )
             .child(
                 div()
-                    .text_size(sp(rustyedit_ui::type_size::CAPTION))
-                    .text_color(if count >= MAX_GRADIENTS { theme.danger } else { theme.text_faint })
-                    .child(format!("{count}/{MAX_GRADIENTS}")),
+                    .id("mask-subpanel-done")
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_1()
+                    .px_2()
+                    .h(sp(22.0))
+                    .rounded_md()
+                    .bg(theme.accent)
+                    .text_size(sp(rustyedit_ui::type_size::SMALL))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(gpui::white())
+                    .cursor_pointer()
+                    .hover(|el| el.opacity(0.85))
+                    .tooltip(rustyedit_ui::tip(
+                        "Done: put the mask tools away and go back to the adjustments",
+                        &theme,
+                    ))
+                    .child(rustyedit_ui::icon(Icon::Check, 12.0, gpui::white()))
+                    .child("Done")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| this.close_masks(cx))),
             );
 
-        let mut tools = vec![self.subpanel_tools(cx)];
-        if let Some(banner) = self.join_banner(&develop, cx) {
-            tools.push(banner);
-        } else if let Some(hint) = self.mask_tool_hint() {
-            tools.push(
+        // What to do next: a pending join's banner, the picked tool's
+        // hint, or nothing.
+        let prompt = self.join_banner(&develop, cx).or_else(|| {
+            self.mask_tool_hint().map(|hint| {
                 div()
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .bg(theme.accent_muted.opacity(0.5))
                     .text_size(sp(rustyedit_ui::type_size::CAPTION))
-                    .text_color(theme.text_faint)
+                    .text_color(theme.text)
                     .child(hint)
-                    .into_any_element(),
-            );
-        }
+                    .into_any_element()
+            })
+        });
 
-        let layers = self.subpanel_layers(asset_id, &develop, cx);
-
-        let mut body = div()
+        let body = div()
             .id("mask-subpanel-body")
             .flex()
             .flex_col()
@@ -105,13 +132,11 @@ impl Workspace {
                     .p_2()
                     .border_b_1()
                     .border_color(theme.border_subtle)
-                    .children(tools),
+                    .child(caption("ADD A MASK", &theme))
+                    .child(self.subpanel_tools(cx))
+                    .children(prompt),
             )
-            .child(layers);
-        if let Some(actions) = self.subpanel_actions(&develop, cx) {
-            body = body.child(actions);
-        }
-        let body = body.child(self.subpanel_view_options(cx));
+            .child(self.subpanel_layers(asset_id, &develop, cx));
 
         let column = div()
             .id("mask-subpanel")
@@ -126,7 +151,8 @@ impl Workspace {
             .when(side == DockSide::Left, |el| el.border_r_1())
             .overflow_hidden()
             .child(header.flex_shrink_0())
-            .child(body);
+            .child(body)
+            .when(count > 0, |el| el.child(self.subpanel_view_options(cx)));
         Some(column.into_any_element())
     }
 
@@ -233,7 +259,7 @@ impl Workspace {
                         .text_center()
                         .text_size(sp(rustyedit_ui::type_size::CAPTION))
                         .text_color(theme.text_faint)
-                        .child("Pick a tool above to adjust just part of the photo."),
+                        .child("Pick a tool above, then edit just that part of the photo."),
                 )
                 .into_any_element();
         }
@@ -255,6 +281,8 @@ impl Workspace {
                     self.subpanel_layer_row(ix, &layers[ix], ix != range.start, thumb, cx)
                 })
                 .collect();
+            // The selected mask's card carries its actions.
+            let actions = if in_selected { self.subpanel_actions(develop, cx) } else { None };
             div()
                 .flex()
                 .flex_col()
@@ -265,9 +293,13 @@ impl Workspace {
                 .border_color(if in_selected { theme.accent.opacity(0.7) } else { theme.border_subtle })
                 .bg(theme.background.opacity(0.45))
                 .children(rows)
+                .children(actions)
                 .into_any_element()
-        });
-        body.children(cards).into_any_element()
+        })
+        .collect::<Vec<_>>();
+        body.child(caption("LAYERS", &theme))
+            .children(cards)
+            .into_any_element()
     }
 
     /// One layer: thumbnail (with its kind's badge), name, notes and eye.
@@ -476,7 +508,7 @@ impl Workspace {
                 .flex()
                 .items_center()
                 .justify_center()
-                .h(sp(26.0))
+                .h(sp(24.0))
                 .rounded_md()
                 .when(active, |el| el.bg(theme.accent_muted).border_1().border_color(theme.accent))
                 .tooltip(rustyedit_ui::tip(tip, &theme))
@@ -507,46 +539,81 @@ impl Workspace {
                 cx.notify();
             })
         };
-        let label = |text: &'static str| {
-            div()
-                .w(sp(52.0))
-                .flex_shrink_0()
-                .text_size(sp(rustyedit_ui::type_size::CAPTION))
-                .text_color(theme.text_faint)
-                .child(text)
-        };
-        let layer_row = div()
+        let room = list.len() < MAX_GRADIENTS;
+        let divider = || div().w(px(1.0)).h(sp(16.0)).mx_0p5().bg(theme.border_subtle);
+        let strip = div()
             .flex()
             .flex_row()
             .items_center()
             .gap_0p5()
-            .child(label(if joined { "Part" } else { "Mask" }))
+            .px_1()
+            .py_1()
+            .border_t_1()
+            .border_color(theme.border_subtle)
+            .bg(theme.surface.opacity(0.6))
             .child(button(
-                "subpanel-raise",
-                Icon::ArrowUp,
-                "Bring forward",
+                "subpanel-join-add",
+                Icon::MaskAdd,
+                "Add to this mask: then draw or pick the area to add",
+                pending == Some(MaskCombine::Add),
+                room,
                 false,
-                can_raise,
-                false,
-                Box::new(move |this, cx| this.move_gradient(ix, 1, cx)),
+                join(MaskCombine::Add),
                 cx,
             ))
             .child(button(
-                "subpanel-lower",
-                Icon::ArrowDown,
-                "Send back",
+                "subpanel-join-subtract",
+                Icon::MaskSubtract,
+                "Subtract from this mask: then draw or pick the area to take away",
+                pending == Some(MaskCombine::Subtract),
+                room,
                 false,
-                can_lower,
-                false,
-                Box::new(move |this, cx| this.move_gradient(ix, -1, cx)),
+                join(MaskCombine::Subtract),
                 cx,
             ))
+            .child(button(
+                "subpanel-join-intersect",
+                Icon::MaskIntersect,
+                "Intersect: then draw or pick an area; only the overlap is kept",
+                pending == Some(MaskCombine::Intersect),
+                room,
+                false,
+                join(MaskCombine::Intersect),
+                cx,
+            ))
+            .child(divider());
+        let strip = if joined {
+            strip
+        } else {
+            strip
+                .child(button(
+                    "subpanel-raise",
+                    Icon::ArrowUp,
+                    "Bring forward",
+                    false,
+                    can_raise,
+                    false,
+                    Box::new(move |this, cx| this.move_gradient(ix, 1, cx)),
+                    cx,
+                ))
+                .child(button(
+                    "subpanel-lower",
+                    Icon::ArrowDown,
+                    "Send back",
+                    false,
+                    can_lower,
+                    false,
+                    Box::new(move |this, cx| this.move_gradient(ix, -1, cx)),
+                    cx,
+                ))
+        };
+        let strip = strip
             .child(button(
                 "subpanel-duplicate",
                 Icon::Duplicates,
                 if joined { "Duplicate this part" } else { "Duplicate this mask (with its parts)" },
                 false,
-                list.len() < MAX_GRADIENTS,
+                room,
                 false,
                 Box::new(move |this, cx| this.duplicate_gradient(ix, cx)),
                 cx,
@@ -561,56 +628,7 @@ impl Workspace {
                 Box::new(move |this, cx| this.remove_gradient(ix, cx)),
                 cx,
             ));
-        let room = list.len() < MAX_GRADIENTS;
-        let combine_row = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap_0p5()
-            .child(label("Combine"))
-            .child(button(
-                "subpanel-join-add",
-                Icon::MaskAdd,
-                "Add: make another area with any tool, to add to this mask",
-                pending == Some(MaskCombine::Add),
-                room,
-                false,
-                join(MaskCombine::Add),
-                cx,
-            ))
-            .child(button(
-                "subpanel-join-subtract",
-                Icon::MaskSubtract,
-                "Subtract: make an area with any tool, to take away from this mask",
-                pending == Some(MaskCombine::Subtract),
-                room,
-                false,
-                join(MaskCombine::Subtract),
-                cx,
-            ))
-            .child(button(
-                "subpanel-join-intersect",
-                Icon::MaskIntersect,
-                "Intersect: make an area with any tool; only where it overlaps this mask is kept",
-                pending == Some(MaskCombine::Intersect),
-                room,
-                false,
-                join(MaskCombine::Intersect),
-                cx,
-            ));
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .flex_shrink_0()
-                .gap_1()
-                .p_2()
-                .border_t_1()
-                .border_color(theme.border_subtle)
-                .child(layer_row)
-                .child(combine_row)
-                .into_any_element(),
-        )
+        Some(strip.into_any_element())
     }
 
     /// How masks show: the overlay (and its colour) and a before / after
@@ -729,16 +747,28 @@ impl Workspace {
                         cx,
                     )),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .children(swatches),
-            )
+            .when(ui.show_mask, |el| {
+                // The overlay's colour, only while there is an overlay.
+                el.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .children(swatches),
+                )
+            })
             .into_any_element()
     }
+}
+
+/// A small all-caps heading inside the sub-panel.
+fn caption(text: &'static str, theme: &rustyedit_ui::Theme) -> gpui::Div {
+    div()
+        .text_size(sp(rustyedit_ui::type_size::CAPTION))
+        .font_weight(gpui::FontWeight::BOLD)
+        .text_color(theme.text_faint)
+        .child(text)
 }
 
 /// A square tile with an icon: a mask tool.

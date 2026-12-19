@@ -32,6 +32,17 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Done: puts the mask tools down, lets go of the selected mask (so
+    /// its handles and overlay leave the photo) and goes back to the
+    /// adjustments.
+    pub(crate) fn close_masks(&mut self, cx: &mut Context<Self>) {
+        let ui = &mut self.develop_ui.gradients;
+        ui.tool = None;
+        ui.range_pick = None;
+        ui.selected = None;
+        self.show_masks_panel(false, cx);
+    }
+
     pub(super) fn masks_panel_sections(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(develop) = self.catalog.selected_asset().map(|a| a.develop) else {
             return Vec::new();
@@ -64,6 +75,8 @@ impl Workspace {
             if joined {
                 top.push(self.joined_note(ix, cx));
             }
+            // A mask is just named; a part also says how it joins, in a
+            // card.
             sections.push(
                 div()
                     .flex()
@@ -74,10 +87,12 @@ impl Workspace {
                     .my_0p5()
                     .px_2()
                     .py_2()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(theme.accent.opacity(0.5))
-                    .bg(theme.background.opacity(0.45))
+                    .when(joined, |el| {
+                        el.rounded_md()
+                            .border_1()
+                            .border_color(theme.accent.opacity(0.5))
+                            .bg(theme.background.opacity(0.45))
+                    })
                     .children(top)
                     .into_any_element(),
             );
